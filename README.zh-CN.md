@@ -102,6 +102,9 @@ mcmod build 1.21.1 neoforge
 | `mcmod validate`                              | 校验 packspec / lock / release index       |
 | `mcmod --help`                                | 显示完整命令树（见 [docs/000-index.md](./docs/000-index.md)） |
 
+生成仅含 CurseForge 清单的压缩包可运行 `mcmod build 1.21.1 neoforge --build-type cf`。
+客户端 mod 必须都能解析到 CurseForge 项目和文件 ID。
+
 完整命令树（含位置参数）请运行 `mcmod --help`。
 
 ## 发布
