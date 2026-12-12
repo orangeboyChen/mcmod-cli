@@ -6,6 +6,7 @@ package downloader
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,17 @@ import (
 	"github.com/orangeboyChen/mcmod-cli/internal/netutil"
 )
 
+const (
+	netutilLabelHeader   = "X-Netutil-Label"
+	responsePreviewLimit = 512
+	urlCacheDirMode      = 0o750
+)
+
+var (
+	errMissingURLDownload = errors.New("url source missing URL or fileName")
+	errURLDownloadStatus  = errors.New("URL download failed")
+)
+
 // Download fetches a file from a URL into the cache directory.
 func Download(src *domain.LockedSource, label string) error {
 	switch src.Type {
@@ -29,8 +41,10 @@ func Download(src *domain.LockedSource, label string) error {
 	case "local":
 		return nil
 	case "url":
-		// Operator-supplied CDN URL. Just stream from src.URL into the cache.
-		return downloadCFToCache(src, src.URL, label)
+		if src.URL == "" || src.FileName == "" {
+			return fmt.Errorf("download URL source: %w", errMissingURLDownload)
+		}
+		return downloadURLToCache(src, label)
 	default:
 		return fmt.Errorf("unsupported download type: %s", src.Type)
 	}
@@ -122,6 +136,57 @@ func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) erro
 	defer f.Close()
 	_, err = io.Copy(f, resp.Body)
 	return err
+}
+
+// downloadURLToCache publishes a direct URL download only after the transfer
+// completes, so a failed request cannot leave a reusable partial jar.
+func downloadURLToCache(src *domain.LockedSource, label string) (retErr error) {
+	req, err := http.NewRequest(http.MethodGet, src.URL, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("create url download request: %w", err)
+	}
+	if label != "" {
+		req.Header.Set(netutilLabelHeader, label)
+	}
+	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
+	if err != nil {
+		return fmt.Errorf("url download failed: %w", err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close URL response: %w", err))
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("url download returned %d body=%q: %w", resp.StatusCode, readBodyPreview(resp.Body, responsePreviewLimit), errURLDownloadStatus)
+	}
+	path := cache.URLPath(src.URL, src.FileName)
+	if err := os.MkdirAll(filepath.Dir(path), urlCacheDirMode); err != nil {
+		return fmt.Errorf("create url cache dir: %w", err)
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".download-*")
+	if err != nil {
+		return fmt.Errorf("create url cache temp file: %w", err)
+	}
+	defer func() {
+		if err := os.Remove(file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove URL cache temp file: %w", err))
+		}
+	}()
+	if _, err := io.Copy(file, resp.Body); err != nil {
+		copyErr := fmt.Errorf("copy url download: %w", err)
+		if closeErr := file.Close(); closeErr != nil {
+			return errors.Join(copyErr, fmt.Errorf("close URL cache temp file: %w", closeErr))
+		}
+		return copyErr
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close url cache temp file: %w", err)
+	}
+	if err := cache.AtomicMove(file.Name(), path); err != nil {
+		return fmt.Errorf("publish url cache file: %w", err)
+	}
+	return nil
 }
 
 func dlGitHub(src *domain.LockedSource, label string) error {

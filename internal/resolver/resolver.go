@@ -5,12 +5,17 @@
 package resolver
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
+
+var errInvalidDirectURL = errors.New("url source requires an absolute HTTP or HTTPS URL")
 
 // parseVersionFromFileName extracts the mod's own version from a CF file
 // name. It mirrors the service-layer helper so the resolver can re-render
@@ -86,22 +91,18 @@ func ResolveSource(src domain.ModSource, mcVersion, loader string, modKey ...str
 		}
 		return domain.LockedSource{Type: "git", Repo: src.Repo}, nil
 	case "url":
-		// Operator-supplied URL: no API calls. The spec already carries
-		// modId, fileId, fileName and either a plain url or a urlPattern
-		// template. Render and return a LockedSource.
-		if src.ModID == 0 || src.FileID == 0 || src.FileName == "" {
-			return nil, fmt.Errorf("url source requires modId, fileId, fileName")
+		parsed, err := url.Parse(src.URL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return nil, fmt.Errorf("resolve URL source: %w", errInvalidDirectURL)
 		}
-		ls := &domain.LockedSource{
-			Type:     "url",
-			ModID:    src.ModID,
-			FileID:   src.FileID,
-			FileName: src.FileName,
+		fileName := path.Base(parsed.Path)
+		if fileName == "." || fileName == "/" || fileName == "" {
+			fileName = "mod.jar"
 		}
-		if rendered := src.RenderURL(src.ModID, src.FileID, src.FileName, "", mcVersion); rendered != "" {
-			ls.URL = rendered
+		if !strings.HasSuffix(strings.ToLower(fileName), ".jar") {
+			fileName += ".jar"
 		}
-		return ls, nil
+		return &domain.LockedSource{Type: domain.SourceURL, URL: src.URL, FileName: fileName}, nil
 	case "local":
 		return ResolveLocalSource(src.Path, mcVersion, loader)
 	default:

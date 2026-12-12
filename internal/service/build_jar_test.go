@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
@@ -229,6 +230,18 @@ var _ = Describe("populateCache", func() {
 
 		src := &domain.LockedSource{Type: "local", Path: jar, FileName: "mod.jar"}
 		Expect(bc.populateCache("local-mod", src)).To(Succeed())
+	})
+
+	It("finds a previously downloaded jar in the URL cache", func() {
+		dir := GinkgoT().TempDir()
+		address := "https://example.org/mod.jar?version=1"
+		cachePath := filepath.Join(dir, cache.URLPath(address, "mod.jar"))
+		Expect(os.MkdirAll(filepath.Dir(cachePath), 0o750)).To(Succeed())
+		Expect(os.WriteFile(cachePath, []byte("jar"), 0o600)).To(Succeed())
+		context := &buildContext{RootDir: dir}
+		resolved, err := context.resolveModJar("mod", domain.LockedMod{Source: domain.LockedSource{Type: domain.SourceURL, URL: address, FileName: "mod.jar"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resolved).To(Equal(cachePath))
 	})
 })
 

@@ -6,6 +6,7 @@ package cache
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,13 @@ func CurseForgePath(modID, fileID, fileName string) string {
 // GitHubReleasePath returns the cache path for a GitHub release asset.
 func GitHubReleasePath(owner, repo, tag, assetName string) string {
 	return filepath.Join(CacheDir, "github-release", owner, repo, tag, assetName)
+}
+
+// URLPath returns the cache path for a direct download URL. The URL digest
+// separates files with identical names and includes query parameters.
+func URLPath(rawURL, fileName string) string {
+	digest := sha256.Sum256([]byte(rawURL))
+	return filepath.Join(CacheDir, "url", hex.EncodeToString(digest[:]), filepath.Base(fileName))
 }
 
 // GitCachePath returns the cache path for git package metadata.

@@ -3,5 +3,8 @@
 
 `mcmod validate` checks required fields, supported loaders and scopes,
 normalized keys, source-specific fields, lock integrity, and release index
-uniqueness. Resolved IDs, file names, hashes, and download URLs belong in
-locks, never in the root spec.
+uniqueness. Resolved IDs, file names, hashes, and resolver-produced URLs belong in locks.
+The exception is `source.type: "url"`, which requires a user-supplied absolute
+HTTP or HTTPS mod address in `packspec.json`. For example, set
+`"source":{"type":"url","url":"https://example.org/mod.jar"}` in a mod
+entry, then run `mcmod validate` before `mcmod lock`.
