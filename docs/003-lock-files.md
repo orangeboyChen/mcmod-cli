@@ -16,6 +16,11 @@ references), and the resolver-written `hash` fingerprint. Git bundles are
 expanded before locking: their child mods appear as flattened entries with
 repository-namespaced keys. The root `packspec.json` is never changed.
 
+An empty `mods` object is valid when the specification has no mods for the
+selected loader. The `mods` field must still be present as a JSON object.
+For example, `mcmod lock 1.21.1 fabric` can write an empty lock, and
+`mcmod validate --lock locks/dependencies/1.21.1-fabric.json` accepts it.
+
 Repeated locks keep unchanged entries, add new entries, and remove entries no
 longer reachable from the root specification. Progress and partial failures
 are printed to stderr, not persisted in the lock JSON.
