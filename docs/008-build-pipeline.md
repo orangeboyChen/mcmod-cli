@@ -6,6 +6,11 @@ files, validates jars, and packages client/server artifacts. `--build-type
 all` produces mcmod zips; `--build-type cf` produces a manifest-only
 CurseForge zip. An incomplete lock fails before artifact output.
 
+For `--build-type all`, each selected jar must have a distinct filename
+because jars are stored directly under `mods/` in the zip. Run
+`mcmod build 1.21.1 neoforge --target client`; if two source paths end in
+`mod.jar`, the command reports the two mod keys and writes no client zip.
+
 Before writing any artifact, the build scans every selected mod JAR. It rejects
 duplicate `.class` paths, unreadable JARs, and missing required Fabric/NeoForge
 dependencies. Errors are aggregated into one stable report listing all

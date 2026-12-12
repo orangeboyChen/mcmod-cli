@@ -216,6 +216,27 @@ var _ = Describe("addFileToZip and addDirToZip error paths", func() {
 })
 
 var _ = Describe("buildZipWith with multiple mods in non-sorted order", func() {
+	It("rejects duplicate jar filenames before writing a zip", func() {
+		dir := GinkgoT().TempDir()
+		modFiles := make(map[string]string)
+		for _, key := range []string{"alpha", "beta"} {
+			modDir := filepath.Join(dir, key)
+			Expect(os.MkdirAll(modDir, 0o750)).To(Succeed())
+			jarPath := filepath.Join(modDir, "same.jar")
+			writeValidTestJar(jarPath)
+			modFiles[key] = jarPath
+		}
+
+		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
+		out := filepath.Join(dir, "out.zip")
+		err := bc.buildZipWith("client", out, modFiles, false)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("duplicate mod jar filename"))
+		Expect(err.Error()).To(ContainSubstring("alpha"))
+		Expect(err.Error()).To(ContainSubstring("beta"))
+		Expect(out).NotTo(BeAnExistingFile())
+	})
+
 	It("writes a zip with mods/ in deterministic order", func() {
 		dir := GinkgoT().TempDir()
 		wd, _ := os.Getwd()

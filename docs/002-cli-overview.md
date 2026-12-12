@@ -25,6 +25,16 @@ mcmod version
 mod to have a CurseForge `modId` and `fileId` in the lock. A mixed-source pack
 fails with a hint to use `--build-type all`; the CF zip remains manifest-only.
 
+For `--build-type all`, two selected mods whose jar paths end in the same
+filename are rejected before an artifact is written. For example, if
+`alpha/mod.jar` and `beta/mod.jar` are both selected:
+
+```text
+$ mcmod build 1.21.1 neoforge --target client
+error: build 1.21.1 neoforge client: build: duplicate mod jar filename "mod.jar" for "alpha" and "beta"
+hint: use distinct jar filenames
+```
+
 The root command also accepts `-v` and `--version`; both flags print the same
 hard-coded release version as `mcmod version`.
 

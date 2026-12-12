@@ -6,11 +6,16 @@ package service
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
+
+var errDuplicateModJarFilename = errors.New("duplicate mod jar filename")
 
 // zipBaseName returns the zip basename prefix for a target build.
 // Per spec 7.5.4/7.5.5, client uses packName; server uses serverPackName (or packName fallback).
@@ -41,6 +46,15 @@ func (bc *buildContext) buildZip(target, path string, modFiles map[string]string
 }
 
 func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]string, force bool) error {
+	keys := slices.Sorted(maps.Keys(modFiles))
+	jarNames := make(map[string]string, len(modFiles))
+	for _, key := range keys {
+		name := filepath.Base(modFiles[key])
+		if owner, exists := jarNames[name]; exists {
+			return fmt.Errorf("build: %w %q for %q and %q\nhint: use distinct jar filenames", errDuplicateModJarFilename, name, owner, key)
+		}
+		jarNames[name] = key
+	}
 	if err := validateModFiles(bc, modFiles); err != nil {
 		return err
 	}
@@ -61,18 +75,6 @@ func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]st
 	defer w.Close()
 
 	// mods/<fileName> in deterministic key order
-	keys := make([]string, 0, len(modFiles))
-	for k := range modFiles {
-		keys = append(keys, k)
-	}
-	// stable sort by key
-	for i := 0; i < len(keys); i++ {
-		for j := i + 1; j < len(keys); j++ {
-			if keys[j] < keys[i] {
-				keys[i], keys[j] = keys[j], keys[i]
-			}
-		}
-	}
 	for _, key := range keys {
 		jarPath := modFiles[key]
 		baseName := filepath.Base(jarPath)
