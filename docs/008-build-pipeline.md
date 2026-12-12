@@ -10,7 +10,8 @@ Before writing any artifact, the build scans every selected mod JAR. It rejects
 duplicate `.class` paths, unreadable JARs, and missing required Fabric/NeoForge
 dependencies. Errors are aggregated into one stable report listing all
 conflicting classes, owning mods/JARs, and every missing dependency. CurseForge
-builds resolve and validate all client JARs first, so manifest-only output
+builds reject client mods that lack a CurseForge modId/fileId, then resolve
+and validate all client JARs before writing. The manifest-only output
 cannot bypass these checks. A failed validation leaves no new artifact.
 
 ## CLI Release Automation

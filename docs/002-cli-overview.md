@@ -21,6 +21,10 @@ mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
 mcmod version
 ```
 
+`mcmod build 1.21.1 neoforge --build-type cf` requires every shared/client
+mod to have a CurseForge `modId` and `fileId` in the lock. A mixed-source pack
+fails with a hint to use `--build-type all`; the CF zip remains manifest-only.
+
 The root command also accepts `-v` and `--version`; both flags print the same
 hard-coded release version as `mcmod version`.
 

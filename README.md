@@ -81,6 +81,9 @@ mcmod config set-cf-key <key>
 mcmod version
 ```
 
+For a CurseForge manifest-only zip, run `mcmod build 1.21.1 neoforge --build-type cf`.
+Every client mod must resolve to a CurseForge project and file ID.
+
 See [`docs/000-index.md`](./docs/000-index.md) for the complete contract.
 
 ## Development
