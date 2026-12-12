@@ -42,3 +42,11 @@ are printed to stderr, not persisted in the lock JSON.
   }
 }
 ```
+
+A directly hosted mod keeps its explicit address in the resolved source:
+
+```json
+{"name":"Direct Mod","scope":"shared","source":{"type":"url","url":"https://example.org/mod.jar","fileName":"mod.jar"}}
+```
+
+Run `mcmod lock` to create this entry from a `url` source in `packspec.json`.

@@ -66,6 +66,18 @@ mcmod lock 1.21.1 neoforge
 mcmod build 1.21.1 neoforge
 ```
 
+### 直接网址下载 mod
+
+在根目录的 `packspec.json` 中为 mod 填写直链：
+
+```json
+{"mods":{"direct-mod":{"source":{"type":"url","url":"https://example.org/mod.jar"}}}}
+```
+
+补齐 packspec 的必填字段后，运行 `mcmod validate`、`mcmod lock` 和
+`mcmod build --build-type all`。lock 会保存网址及解析出的文件名，构建时
+下载到 `.mcmod/cache/url/` 并打包 jar。
+
 ### Git packspec 递归依赖
 
 当一个仓库发布可复用的 `packspec.json` 时，可以这样引用：

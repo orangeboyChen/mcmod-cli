@@ -5,6 +5,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,10 @@ import (
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 	"github.com/orangeboyChen/mcmod-cli/internal/downloader"
 )
+
+const modErrorFormat = "mod %s: %w"
+
+var errMissingDirectURL = errors.New("url source missing URL or fileName in lock")
 
 // resolveModJar returns the on-disk path to the mod jar for a given lock entry.
 // local sources use the spec's path directly; remote sources look in .mcmod/cache.
@@ -66,7 +71,19 @@ func (bc *buildContext) resolveModJar(key string, locked domain.LockedMod) (stri
 			return p, nil
 		}
 		if err := bc.populateCache(key, &src); err != nil {
-			return "", fmt.Errorf("mod %s: %w", key, err)
+			return "", fmt.Errorf(modErrorFormat, key, err)
+		}
+		return p, nil
+	case domain.SourceURL:
+		if src.URL == "" || src.FileName == "" {
+			return "", fmt.Errorf(modErrorFormat, key, errMissingDirectURL)
+		}
+		p := filepath.Join(bc.RootDir, cache.URLPath(src.URL, src.FileName))
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+		if err := bc.populateCache(key, &src); err != nil {
+			return "", fmt.Errorf(modErrorFormat, key, err)
 		}
 		return p, nil
 	case "github-release":
@@ -82,7 +99,7 @@ func (bc *buildContext) resolveModJar(key string, locked domain.LockedMod) (stri
 			return p, nil
 		}
 		if err := bc.populateCache(key, &src); err != nil {
-			return "", fmt.Errorf("mod %s: %w", key, err)
+			return "", fmt.Errorf(modErrorFormat, key, err)
 		}
 		return p, nil
 	default:

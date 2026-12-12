@@ -27,5 +27,13 @@ It requires `packName`, `packVersion`, `minecraftVersion`, and `loaderName`.
 }
 ```
 
-Do not write resolved IDs, asset names, hashes, or download URLs into this
-file. Those are lock-file outputs.
+For a directly hosted mod, use a `url` source with an absolute HTTP or HTTPS
+address. CurseForge sources may also use a user-supplied `urlPattern`
+template. A direct `url` source needs no CurseForge IDs:
+
+```json
+{"mods":{"direct-mod":{"source":{"type":"url","url":"https://example.org/mod.jar"}}}}
+```
+
+Do not write resolved IDs, file names, asset names, hashes, or resolver-produced
+download URLs into this file. Those are lock-file outputs.

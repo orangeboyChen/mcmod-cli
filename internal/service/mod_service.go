@@ -404,7 +404,7 @@ func BuildLockWithExisting(spec *domain.PackSpec, mcVersion, loader string, exis
 				}
 				// Persist the resolved ids to the cache so the next run can skip
 				// the search step.
-				if source.Type != "" {
+				if source.Type == domain.SourceCurseForge || source.Type == domain.SourceGitHubRelease {
 					cache.Store(p.key, resolvedEntry{
 						Type:      source.Type,
 						ModID:     source.ModID,
@@ -452,7 +452,11 @@ func BuildLockWithExisting(spec *domain.PackSpec, mcVersion, loader string, exis
 			Source: r.source,
 			Hash:   SpecFingerprint(r.modDef.Source),
 		}
-		fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%d/%d/%s\n", r.key, r.source.Type, r.source.ModID, r.source.FileID, r.source.FileName)
+		if r.source.Type == domain.SourceCurseForge {
+			fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%d/%d/%s\n", r.key, r.source.Type, r.source.ModID, r.source.FileID, r.source.FileName)
+		} else {
+			fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%s\n", r.key, r.source.Type, r.source.FileName)
+		}
 	}
 
 	// Final summary: counts for each category plus per-failure detail so the

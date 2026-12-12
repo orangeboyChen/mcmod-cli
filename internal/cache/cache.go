@@ -27,6 +27,13 @@ func GitHubReleasePath(owner, repo, tag, assetName string) string {
 	return filepath.Join(CacheDir, "github-release", owner, repo, tag, assetName)
 }
 
+// URLPath returns the cache path for a direct download URL. The URL digest
+// separates files with identical names and includes query parameters.
+func URLPath(rawURL, fileName string) string {
+	digest := sha256.Sum256([]byte(rawURL))
+	return filepath.Join(CacheDir, "url", hex.EncodeToString(digest[:]), filepath.Base(fileName))
+}
+
 // GitCachePath returns the cache path for git package metadata.
 func GitCachePath(owner, repo string) string {
 	return filepath.Join(CacheDir, "git", "github", owner, repo)

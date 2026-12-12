@@ -68,6 +68,12 @@ var _ = Describe("Cache", func() {
 	It("GitHubReleasePath returns correct path", func() {
 		Expect(GitHubReleasePath("owner", "repo", "v1", "test.jar")).To(ContainSubstring("github-release"))
 	})
+	It("URLPath isolates URLs with the same file name", func() {
+		first := URLPath("https://example.org/mod.jar?version=1", "mod.jar")
+		second := URLPath("https://example.org/mod.jar?version=2", "mod.jar")
+		Expect(first).NotTo(Equal(second))
+		Expect(first).To(HaveSuffix(filepath.Join("url", filepath.Base(filepath.Dir(first)), "mod.jar")))
+	})
 	It("GitCachePath returns correct path", func() {
 		Expect(GitCachePath("owner", "repo")).To(ContainSubstring("git"))
 	})

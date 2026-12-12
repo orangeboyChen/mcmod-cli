@@ -7,10 +7,12 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
 const (
+	absentSourceID = 0
 	loaderNeoForge = "neoforge"
 	loaderFabric   = "fabric"
 )
@@ -128,6 +130,15 @@ func validateSourceMod(mod ModSpec) string {
 		}
 		if mod.Source.URL != "" {
 			return "local source must not contain URL"
+		}
+		return ""
+	case SourceURL:
+		parsed, err := url.Parse(mod.Source.URL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return "url source requires an absolute HTTP or HTTPS URL"
+		}
+		if mod.Source.ModID != absentSourceID || mod.Source.FileID != absentSourceID || mod.Source.FileName != "" || mod.Source.URLPattern != "" {
+			return "url source must not contain resolved IDs, fileName, or urlPattern"
 		}
 		return ""
 	default:

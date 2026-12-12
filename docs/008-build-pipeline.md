@@ -22,3 +22,7 @@ amd64/arm64, Windows amd64, and macOS amd64/arm64 archives in parallel.
 Stable bumps create a `release`-labeled version PR; beta publishes a
 `vX.Y.Z-canary.N` prerelease directly. Both accept an optional `base_version`
 (`x.y.z`), which is used directly when supplied.
+
+For a direct URL source, `mcmod build --build-type all --target client` downloads
+the locked URL into `.mcmod/cache/url/` when needed and packages the jar under
+`mods/`. The lock is required before building.

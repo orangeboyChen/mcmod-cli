@@ -15,7 +15,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
+	"github.com/orangeboyChen/mcmod-cli/internal/testutil"
 )
 
 // redirectTransport rewrites absolute URLs to point at a local test server.
@@ -69,6 +71,33 @@ var _ = Describe("Download", func() {
 	It("github-release without asset attempts the network", func() {
 		err := Download(&domain.LockedSource{Type: "github-release", Repo: "owner/repo", Tag: "v1", AssetName: "asset.jar"}, "")
 		Expect(err).To(HaveOccurred())
+	})
+
+	It("downloads into URL cache and reuses the resolved filename", func() {
+		server := testutil.FakeServer(GinkgoT(), http.StatusOK, "jar contents")
+		dir := GinkgoT().TempDir()
+		original, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.Chdir(original)).To(Succeed()) })
+		Expect(os.Chdir(dir)).To(Succeed())
+		source := &domain.LockedSource{Type: domain.SourceURL, URL: server.URL + "/mod.jar", FileName: "mod.jar"}
+		Expect(Download(source, "test-url")).To(Succeed())
+		contents, err := os.ReadFile(cache.URLPath(source.URL, source.FileName))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(contents).To(Equal([]byte("jar contents")))
+	})
+
+	It("does not publish an unsuccessful response", func() {
+		server := testutil.FakeServer(GinkgoT(), http.StatusNotFound, "missing")
+		dir := GinkgoT().TempDir()
+		original, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.Chdir(original)).To(Succeed()) })
+		Expect(os.Chdir(dir)).To(Succeed())
+		source := &domain.LockedSource{Type: domain.SourceURL, URL: server.URL + "/mod.jar", FileName: "mod.jar"}
+		Expect(Download(source, "test-url")).NotTo(Succeed())
+		_, err = os.Stat(cache.URLPath(source.URL, source.FileName))
+		Expect(os.IsNotExist(err)).To(BeTrue())
 	})
 })
 

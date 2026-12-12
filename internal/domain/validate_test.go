@@ -445,6 +445,24 @@ var _ = Describe("ValidateSpec source validation", func() {
 		Expect(ValidateSpec(spec)).NotTo(Succeed())
 	})
 
+	It("accepts a direct URL source without resolved fields", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "https://example.org/mod.jar?download=1"}}
+		Expect(ValidateSpec(spec)).To(Succeed())
+	})
+
+	It("rejects a URL source without an HTTP or HTTPS address", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "file:///tmp/mod.jar"}}
+		Expect(ValidateSpec(spec)).NotTo(Succeed())
+	})
+
+	It("rejects resolved file fields in a URL source", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "https://example.org/mod.jar", FileName: "mod.jar"}}
+		Expect(ValidateSpec(spec)).NotTo(Succeed())
+	})
+
 	It("rejects unknown source type", func() {
 		spec := validSpec()
 		spec.Mods["m"] = ModSpec{Name: "m", Source: ModSource{Type: "wat"}}
