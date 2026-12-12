@@ -33,6 +33,18 @@ amd64, and macOS amd64/arm64 archives. Stable bumps create a labeled PR;
 beta publishes a `vX.Y.Z-canary.N` prerelease. Both accept an optional
 `base_version` (`x.y.z`), which is used directly when supplied.
 
+## Direct URL mods
+
+Add a directly hosted jar to the root `packspec.json` with a `url` source:
+
+```json
+{"mods":{"direct-mod":{"source":{"type":"url","url":"https://example.org/mod.jar"}}}}
+```
+
+Then run `mcmod validate`, `mcmod lock`, and `mcmod build --build-type all`.
+The lock stores the resolved URL and filename; the build caches and packages
+the jar.
+
 ## Recursive Git packspecs
 
 A Git source points to a repository containing its own `packspec.json`:
@@ -80,6 +92,9 @@ mcmod set cf-key <key>
 mcmod config set-cf-key <key>
 mcmod version
 ```
+
+For a CurseForge manifest-only zip, run `mcmod build 1.21.1 neoforge --build-type cf`.
+Every client mod must resolve to a CurseForge project and file ID.
 
 See [`docs/000-index.md`](./docs/000-index.md) for the complete contract.
 

@@ -360,27 +360,28 @@ var _ = Describe("ResolveSource dispatcher", func() {
 		_, err := ResolveSource(domain.ModSource{Type: "git"}, "1.21.1", "neoforge")
 		Expect(err).To(HaveOccurred())
 	})
-})
 
-var _ = Describe("ResolveSource url branch", func() {
-	It("returns a LockedSource with a rendered URL when URLPattern is set", func() {
-		src := domain.ModSource{
-			Type:       "url",
-			ModID:      1,
-			FileID:     2,
-			FileName:   "mod.jar",
-			URLPattern: "https://x/{mcVersion}/{fileName}",
-		}
-		out, err := ResolveSource(src, "1.21.1", "neoforge")
+	It("resolves a direct jar URL without CurseForge IDs", func() {
+		address := "https://example.org/mods/example.jar?version=1"
+		out, err := ResolveSource(domain.ModSource{Type: domain.SourceURL, URL: address}, "1.21.1", "neoforge")
 		Expect(err).NotTo(HaveOccurred())
-		ls, ok := out.(*domain.LockedSource)
+		locked, ok := out.(*domain.LockedSource)
 		Expect(ok).To(BeTrue())
-		Expect(ls.Type).To(Equal("url"))
-		Expect(ls.URL).To(Equal("https://x/1.21.1/mod.jar"))
+		Expect(locked.URL).To(Equal(address))
+		Expect(locked.FileName).To(Equal("example.jar"))
+		Expect(locked.ModID).To(BeZero())
 	})
 
-	It("returns an error when url source is missing modId/fileId/fileName", func() {
-		_, err := ResolveSource(domain.ModSource{Type: "url"}, "1.21.1", "neoforge")
+	It("assigns a jar name to download endpoints", func() {
+		out, err := ResolveSource(domain.ModSource{Type: domain.SourceURL, URL: "https://example.org/download"}, "1.21.1", "fabric")
+		Expect(err).NotTo(HaveOccurred())
+		locked, ok := out.(*domain.LockedSource)
+		Expect(ok).To(BeTrue())
+		Expect(locked.FileName).To(Equal("download.jar"))
+	})
+
+	It("rejects a URL without a supported scheme and host", func() {
+		_, err := ResolveSource(domain.ModSource{Type: domain.SourceURL, URL: "file:///tmp/mod.jar"}, "1.21.1", "fabric")
 		Expect(err).To(HaveOccurred())
 	})
 })
@@ -415,26 +416,6 @@ var _ = Describe("parseVersionFromFileName", func() {
 })
 
 var _ = Describe("ResolveSource url and dispatcher", func() {
-	It("errors on url source without modId/fileId/fileName", func() {
-		_, err := ResolveSource(domain.ModSource{Type: "url"}, "1.21.1", "neoforge")
-		Expect(err).To(HaveOccurred())
-	})
-
-	It("renders url source URL when urlPattern is set", func() {
-		out, err := ResolveSource(domain.ModSource{
-			Type:       "url",
-			ModID:      10,
-			FileID:     20,
-			FileName:   "mod.jar",
-			URLPattern: "https://cdn/{mcVersion}/{fileName}",
-		}, "1.21.1", "neoforge")
-		Expect(err).NotTo(HaveOccurred())
-		ls, ok := out.(*domain.LockedSource)
-		Expect(ok).To(BeTrue())
-		Expect(ls.URL).To(ContainSubstring("1.21.1"))
-		Expect(ls.URL).To(ContainSubstring("mod.jar"))
-	})
-
 	It("git source dispatches to ResolveGitPackage", func() {
 		// We just want the dispatcher path; no network needed.
 		_, _ = ResolveSource(domain.ModSource{Type: "git", Repo: "o/r"}, "1.21.1", "neoforge")

@@ -1,5 +1,5 @@
 // File: internal/domain/validate_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/domain/validate.go (ValidateSpec, ValidateLock, ValidateReleaseIndex, ValidateLoaderName, isValidScope, validateSourceMod).
 
 package domain
@@ -79,7 +79,12 @@ var _ = Describe("Validate", func() {
 			Expect(ValidateLock(PackLock{Loader: "forge", MinecraftVersion: "1.21.1", Mods: map[string]LockedMod{}})).To(HaveOccurred())
 		})
 
-		It("rejects empty mods", func() {
+		It("accepts an empty mods object produced by lock", func() {
+			lock := PackLock{Loader: "neoforge", MinecraftVersion: "1.21.1", Mods: map[string]LockedMod{}}
+			Expect(ValidateLock(lock)).To(Succeed())
+		})
+
+		It("rejects a missing mods object", func() {
 			Expect(ValidateLock(PackLock{Loader: "neoforge", MinecraftVersion: "1.21.1"})).To(HaveOccurred())
 		})
 
@@ -437,6 +442,24 @@ var _ = Describe("ValidateSpec source validation", func() {
 	It("rejects local source with URL", func() {
 		spec := validSpec()
 		spec.Mods["m"] = ModSpec{Name: "m", Source: ModSource{Type: SourceLocal, Path: "./x.jar", URL: "https://x"}}
+		Expect(ValidateSpec(spec)).NotTo(Succeed())
+	})
+
+	It("accepts a direct URL source without resolved fields", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "https://example.org/mod.jar?download=1"}}
+		Expect(ValidateSpec(spec)).To(Succeed())
+	})
+
+	It("rejects a URL source without an HTTP or HTTPS address", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "file:///tmp/mod.jar"}}
+		Expect(ValidateSpec(spec)).NotTo(Succeed())
+	})
+
+	It("rejects resolved file fields in a URL source", func() {
+		spec := validSpec()
+		spec.Mods["m"] = ModSpec{Source: ModSource{Type: SourceURL, URL: "https://example.org/mod.jar", FileName: "mod.jar"}}
 		Expect(ValidateSpec(spec)).NotTo(Succeed())
 	})
 

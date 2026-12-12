@@ -10,7 +10,8 @@ Before writing any artifact, the build scans every selected mod JAR. It rejects
 duplicate `.class` paths, unreadable JARs, and missing required Fabric/NeoForge
 dependencies. Errors are aggregated into one stable report listing all
 conflicting classes, owning mods/JARs, and every missing dependency. CurseForge
-builds resolve and validate all client JARs first, so manifest-only output
+builds reject client mods that lack a CurseForge modId/fileId, then resolve
+and validate all client JARs before writing. The manifest-only output
 cannot bypass these checks. A failed validation leaves no new artifact.
 
 ## CLI Release Automation
@@ -21,3 +22,7 @@ amd64/arm64, Windows amd64, and macOS amd64/arm64 archives in parallel.
 Stable bumps create a `release`-labeled version PR; beta publishes a
 `vX.Y.Z-canary.N` prerelease directly. Both accept an optional `base_version`
 (`x.y.z`), which is used directly when supplied.
+
+For a direct URL source, `mcmod build --build-type all --target client` downloads
+the locked URL into `.mcmod/cache/url/` when needed and packages the jar under
+`mods/`. The lock is required before building.

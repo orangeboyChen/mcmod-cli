@@ -51,7 +51,10 @@ existing `docs/NNN-*.md` file.
 1. Do not reintroduce legacy `mod` / `entry` / `package` command separation.
 2. Do not add spec CRUD commands such as `mcmod add`, `mcmod show`, `mcmod update`, or `mcmod delete`.
 3. Do not reintroduce MCP support. `mcmod` is a CLI, not a server.
-4. Do not write CurseForge `modId`, `fileId`, `fileName`, GitHub `assetName`, or download URLs back into `packspec.json`.
+4. Do not write CurseForge `modId`, `fileId`, `fileName`, GitHub
+   `assetName`, or resolver-produced download URLs back into `packspec.json`.
+   User-supplied mod download URLs are allowed, including `url` sources and
+   CurseForge `urlPattern` templates.
 5. Do not ignore or delete `locks/`; lock files are stable project outputs.
 6. Do not commit `.mcmod/`, `releases/`, `dist/`, archives, coverage files, local binaries, or `.env`.
 7. Do not introduce new top-level dependencies without explicit maintainer approval. Re-evaluate `go.mod`/`go.sum` after `go mod tidy` and revert unrelated changes.
@@ -543,8 +546,10 @@ the full schema.
 - `source.type` must be one of `curseforge`, `github-release`, `git`,
   `local`, `url`. See `docs/005-source-resolution.md`.
 - Forbidden in `packspec.json` (Hard Rule #4): CurseForge `modId`,
-  `fileId`, `fileName`; GitHub `assetName`; any direct download URL.
-  These belong in the lock file, not the spec.
+  `fileId`, `fileName`; GitHub `assetName`; resolver-produced download URLs.
+  User-supplied mod download URLs, including a `url` source and CurseForge
+  `urlPattern` templates, are allowed. Resolved metadata belongs in the lock
+  file, not the spec.
 
 ### Lock files (docs/003-lock-files.md)
 

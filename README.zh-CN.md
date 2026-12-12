@@ -66,6 +66,18 @@ mcmod lock 1.21.1 neoforge
 mcmod build 1.21.1 neoforge
 ```
 
+### 直接网址下载 mod
+
+在根目录的 `packspec.json` 中为 mod 填写直链：
+
+```json
+{"mods":{"direct-mod":{"source":{"type":"url","url":"https://example.org/mod.jar"}}}}
+```
+
+补齐 packspec 的必填字段后，运行 `mcmod validate`、`mcmod lock` 和
+`mcmod build --build-type all`。lock 会保存网址及解析出的文件名，构建时
+下载到 `.mcmod/cache/url/` 并打包 jar。
+
 ### Git packspec 递归依赖
 
 当一个仓库发布可复用的 `packspec.json` 时，可以这样引用：
@@ -101,6 +113,9 @@ mcmod build 1.21.1 neoforge
 | `mcmod tree [<mc>] [<loader>]`                | 渲染已解析的依赖树                         |
 | `mcmod validate`                              | 校验 packspec / lock / release index       |
 | `mcmod --help`                                | 显示完整命令树（见 [docs/000-index.md](./docs/000-index.md)） |
+
+生成仅含 CurseForge 清单的压缩包可运行 `mcmod build 1.21.1 neoforge --build-type cf`。
+客户端 mod 必须都能解析到 CurseForge 项目和文件 ID。
 
 完整命令树（含位置参数）请运行 `mcmod --help`。
 

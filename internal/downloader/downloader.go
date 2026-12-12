@@ -1,22 +1,32 @@
 // File: internal/downloader/downloader.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Unified downloader entry point.
 
 package downloader
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 	"github.com/orangeboyChen/mcmod-cli/internal/config"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 	"github.com/orangeboyChen/mcmod-cli/internal/netutil"
+)
+
+const (
+	netutilLabelHeader   = "X-Netutil-Label"
+	responsePreviewLimit = 512
+)
+
+var (
+	errMissingURLDownload = errors.New("url source missing URL or fileName")
+	errURLDownloadStatus  = errors.New("URL download failed")
 )
 
 // Download fetches a file from a URL into the cache directory.
@@ -29,8 +39,10 @@ func Download(src *domain.LockedSource, label string) error {
 	case "local":
 		return nil
 	case "url":
-		// Operator-supplied CDN URL. Just stream from src.URL into the cache.
-		return downloadCFToCache(src, src.URL, label)
+		if src.URL == "" || src.FileName == "" {
+			return fmt.Errorf("download URL source: %w", errMissingURLDownload)
+		}
+		return downloadURLToCache(src, label)
 	default:
 		return fmt.Errorf("unsupported download type: %s", src.Type)
 	}
@@ -110,18 +122,40 @@ func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) erro
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("curseforge download returned %d body=%q", resp.StatusCode, readBodyPreview(resp.Body, 512))
 	}
-	dlDir := filepath.Dir(cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName))
-	if err := os.MkdirAll(dlDir, 0755); err != nil {
-		return fmt.Errorf("curseforge cache dir: %w", err)
-	}
 	path := cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("curseforge cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache curseforge download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
+}
+
+// downloadURLToCache publishes a direct URL download only after the transfer
+// completes, so a failed request cannot leave a reusable partial jar.
+func downloadURLToCache(src *domain.LockedSource, label string) (retErr error) {
+	req, err := http.NewRequest(http.MethodGet, src.URL, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("create url download request: %w", err)
+	}
+	if label != "" {
+		req.Header.Set(netutilLabelHeader, label)
+	}
+	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
+	if err != nil {
+		return fmt.Errorf("url download failed: %w", err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close URL response: %w", err))
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("url download returned %d body=%q: %w", resp.StatusCode, readBodyPreview(resp.Body, responsePreviewLimit), errURLDownloadStatus)
+	}
+	path := cache.URLPath(src.URL, src.FileName)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache URL download: %w", err)
+	}
+	return nil
 }
 
 func dlGitHub(src *domain.LockedSource, label string) error {
@@ -136,18 +170,11 @@ func dlGitHub(src *domain.LockedSource, label string) error {
 		return fmt.Errorf("github download returned %d for %s body=%q", resp.StatusCode, assetURL, readBodyPreview(resp.Body, 512))
 	}
 
-	cacheDir := filepath.Dir(cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName))
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
-		return fmt.Errorf("github cache dir: %w", err)
-	}
 	path := cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("github cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache github download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
 }
 
 // readBodyPreview reads up to n bytes of body and returns it trimmed. The body

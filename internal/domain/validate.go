@@ -1,15 +1,26 @@
 // File: internal/domain/validate.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Validation for packspec.json per spec section 3 and 14.
 
 package domain
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
-var supportedLoaders = map[string]bool{"neoforge": true, "fabric": true}
+const (
+	absentSourceID = 0
+	loaderNeoForge = "neoforge"
+	loaderFabric   = "fabric"
+)
+
+var (
+	supportedLoaders   = map[string]bool{loaderNeoForge: true, loaderFabric: true}
+	errLockModsMissing = errors.New("lock: mods must be an object")
+)
 
 // ValidateSpec validates a PackSpec and returns errors if invalid.
 func ValidateSpec(spec PackSpec) error {
@@ -121,6 +132,15 @@ func validateSourceMod(mod ModSpec) string {
 			return "local source must not contain URL"
 		}
 		return ""
+	case SourceURL:
+		parsed, err := url.Parse(mod.Source.URL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return "url source requires an absolute HTTP or HTTPS URL"
+		}
+		if mod.Source.ModID != absentSourceID || mod.Source.FileID != absentSourceID || mod.Source.FileName != "" || mod.Source.URLPattern != "" {
+			return "url source must not contain resolved IDs, fileName, or urlPattern"
+		}
+		return ""
 	default:
 		return fmt.Sprintf("unknown source type %q", mod.Source.Type)
 	}
@@ -146,8 +166,8 @@ func ValidateLock(lock PackLock) error {
 	if lock.MinecraftVersion == "" {
 		return fmt.Errorf("lock: minecraftVersion is required")
 	}
-	if len(lock.Mods) == 0 {
-		return fmt.Errorf("lock: mods must not be empty")
+	if lock.Mods == nil {
+		return errLockModsMissing
 	}
 	for key, mod := range lock.Mods {
 		if mod.Source.Type == "" {

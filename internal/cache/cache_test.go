@@ -1,12 +1,15 @@
 // File: internal/cache/cache_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/cache/cache.go.
 
 package cache
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"testing/iotest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -64,6 +67,12 @@ var _ = Describe("Cache", func() {
 	})
 	It("GitHubReleasePath returns correct path", func() {
 		Expect(GitHubReleasePath("owner", "repo", "v1", "test.jar")).To(ContainSubstring("github-release"))
+	})
+	It("URLPath isolates URLs with the same file name", func() {
+		first := URLPath("https://example.org/mod.jar?version=1", "mod.jar")
+		second := URLPath("https://example.org/mod.jar?version=2", "mod.jar")
+		Expect(first).NotTo(Equal(second))
+		Expect(first).To(HaveSuffix(filepath.Join("url", filepath.Base(filepath.Dir(first)), "mod.jar")))
 	})
 	It("GitCachePath returns correct path", func() {
 		Expect(GitCachePath("owner", "repo")).To(ContainSubstring("git"))
@@ -169,5 +178,46 @@ var _ = Describe("ResolvedIDPath", func() {
 	It("returns the canonical path under .mcmod/cache/resolved", func() {
 		Expect(ResolvedIDPath("1.21.1", "neoforge")).To(Equal(".mcmod/cache/resolved/1.21.1-neoforge.json"))
 		Expect(ResolvedIDPath("1.20.4", "fabric")).To(Equal(".mcmod/cache/resolved/1.20.4-fabric.json"))
+	})
+
+	Describe("StoreDownload", func() {
+		It("publishes complete bytes and returns their SHA256", func() {
+			dir := GinkgoT().TempDir()
+			path := filepath.Join(dir, "nested", "mod.jar")
+			hash, err := StoreDownload(path, strings.NewReader("hello"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hash).To(Equal("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"))
+			root, err := os.OpenRoot(dir)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(root.Close()).To(Succeed()) })
+			data, err := root.ReadFile(filepath.Join("nested", "mod.jar"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(Equal("hello"))
+		})
+
+		It("keeps an existing cache file intact when the response is interrupted", func() {
+			dir := GinkgoT().TempDir()
+			path := filepath.Join(dir, "mod.jar")
+			Expect(os.WriteFile(path, []byte("complete"), 0o600)).To(Succeed())
+			body := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+			_, err := StoreDownload(path, body)
+			Expect(err).To(HaveOccurred())
+			root, err := os.OpenRoot(dir)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(root.Close()).To(Succeed()) })
+			data, err := root.ReadFile("mod.jar")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(Equal("complete"))
+			entries, err := os.ReadDir(dir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(HaveLen(1))
+		})
+
+		It("does not cache an empty response", func() {
+			path := filepath.Join(GinkgoT().TempDir(), "mod.jar")
+			_, err := StoreDownload(path, strings.NewReader(""))
+			Expect(err).To(MatchError(ContainSubstring("empty response")))
+			Expect(path).NotTo(BeAnExistingFile())
+		})
 	})
 })
