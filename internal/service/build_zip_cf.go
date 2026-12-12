@@ -1,5 +1,5 @@
 // File: internal/service/build_zip_cf.go
-// Created: 2026-06-21
+// Created: 2026-12-09
 // Description: CurseForge modpack layout writer (manifest.json + modlist.html + overrides/).
 
 package service
@@ -8,11 +8,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
@@ -51,47 +53,14 @@ type curseforgeManifestMod struct {
 	Required  bool `json:"required"`
 }
 
-// BuildArtifactCF builds a CurseForge-compatible modpack zip for the given
-// (mc, loader) pair. The zip contains three categories of content, all
-// required for the launcher's import step to succeed:
-//
-//   - manifest.json             — CurseForge modpack manifest. One entry
-//     per shared+client curseforge mod that has both
-//     modId and fileId in the lock, sorted by
-//     (projectID, fileID) for a stable on-disk artifact.
-//   - modlist.html              — human-readable HTML summary listing
-//     every shared+client mod in the lock (cf and
-//     non-cf alike), with projectID links for
-//     curseforge mods and a relative link into
-//     overrides/mods/ for non-cf mods.
-//   - overrides/config/         — copied from the project root when present.
-//   - overrides/resourcepacks/  — copied from the project root when present.
-//   - overrides/mods/<key>/<fileName> — every shared+client mod whose source
-//     is not curseforge (github-release,
-//     git, local, url). The launcher
-//     picks jars up from overrides/mods/
-//     when manifest.files[] cannot
-//     resolve them, so non-cf mods
-//     stay installed after import.
-//     Each mod lands in its own
-//     `<key>/` subdirectory so two
-//     mods with the same file name
-//     do not collide.
-//
-// Shared+client mods with source.type == "curseforge" AND a non-zero
-// modId/fileId in the lock go into manifest.files[]. Server-scope mods
-// are silently omitted (CurseForge publishes a single client pack; the
-// server zip is an mcmod-only concept — see docs/002-cli-overview.md).
-// Mods whose lock entry is missing modId/fileId, or whose source is
-// anything other than curseforge, are bundled into overrides/mods/
-// instead. A non-CurseForge mod whose jar cannot be resolved causes the
-// build to fail so the import payload cannot silently drop it. The build
-// still requires at least one CurseForge mod to be eligible so
-// manifest.json stays a valid CF import payload.
-//
-// The zip is written to the same releases/v<packVersion>/ tree as the
-// default layout, with a `-cf` target suffix so both flavors can coexist.
-// Returns the on-disk zip path on success.
+const noSkippedClientMods = 0
+
+var errUnrepresentableClientMods = errors.New("client mod(s) cannot be represented in manifest")
+
+// BuildArtifactCF builds a manifest-only CurseForge modpack zip. Client and
+// shared mods must all have a CurseForge modId and fileId. Server mods are
+// excluded. The artifact contains manifest.json, modlist.html, and optional
+// config and resourcepack overrides, but never bundled mod jars.
 func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion string, force bool) (string, error) {
 	if spec == nil {
 		return "", fmt.Errorf("spec is nil")
@@ -125,12 +94,11 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 	if len(manifestMods) == 0 {
 		return "", fmt.Errorf("build cf: no curseforge-sourced mods in lock (skipped %d non-cf or modid-less entries)", len(skipped))
 	}
+	if len(skipped) > noSkippedClientMods {
+		return "", fmt.Errorf("build cf: %w: %s\nhint: use --build-type all or lock every client mod to a CurseForge modId/fileId", errUnrepresentableClientMods, strings.Join(skipped, ", "))
+	}
 	modFiles := make(map[string]string)
 	for _, key := range bc.modsForTarget("client") {
-		source := bc.Lock.Mods[key].Source
-		if source.Type == "curseforge" && (source.ModID == 0 || source.FileID == 0 || source.FileName == "") {
-			continue
-		}
 		jarPath, err := bc.resolveModJar(key, bc.Lock.Mods[key])
 		if err != nil {
 			return "", fmt.Errorf("build cf: resolve mod %s: %w", key, err)
@@ -164,39 +132,17 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 		return "", err
 	}
 
-	// Collect every shared+client mod for the modlist and the
-	// overrides/mods/ bundling pass. manifestMods already covers
-	// curseforge-sourced mods; we now add the non-cf ones so the HTML
-	// reflects the full set, then bundle their jars below.
-	allRefs := append([]manifestModRef(nil), manifestMods...)
-	bundled := []string{}
-	for _, ref := range bc.nonCFModsForBuild() {
-		allRefs = append(allRefs, ref)
-		jarPath := modFiles[ref.Key]
-		base := filepath.Base(jarPath)
-		entry := filepath.ToSlash(filepath.Join("overrides", "mods", ref.Key, base))
-		if err := addFileToZip(w, jarPath, entry); err != nil {
-			return "", fmt.Errorf("build cf: bundle %s into %s: %w", ref.Key, entry, err)
-		}
-		bundled = append(bundled, ref.Key)
-	}
-	// Re-sort so the HTML list is in stable key order regardless of
-	// whether the mod came from manifest or overrides.
-	sort.SliceStable(allRefs, func(i, j int) bool {
-		return allRefs[i].Key < allRefs[j].Key
+	sort.SliceStable(manifestMods, func(i, j int) bool {
+		return manifestMods[i].Key < manifestMods[j].Key
 	})
 
 	// modlist.html
-	modlistHTML := renderCurseForgeModlistHTML(manifest, allRefs)
+	modlistHTML := renderCurseForgeModlistHTML(manifest, manifestMods)
 	if err := writeZipEntry(w, "modlist.html", []byte(modlistHTML)); err != nil {
 		return "", err
 	}
 
-	// overrides/ — config and resourcepacks. Per the CurseForge
-	// convention, anything that should land in the user's .minecraft/ root
-	// goes under overrides/. We deliberately do NOT put mods/ at the top
-	// of overrides/; non-cf mods land under overrides/mods/<key>/<jar>
-	// above so each one is addressable.
+	// Optional project config and resource packs are copied into overrides/.
 	if err := addDirToZip(w, filepath.Join(bc.RootDir, "config"), "overrides/config"); err != nil {
 		return "", err
 	}
@@ -204,12 +150,6 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 		return "", err
 	}
 
-	if len(skipped) > 0 {
-		fmt.Fprintf(os.Stderr, "build cf: %d mod(s) omitted from manifest (will be bundled into overrides/mods/ if non-cf): %v\n", len(skipped), skipped)
-	}
-	if len(bundled) > 0 {
-		fmt.Fprintf(os.Stderr, "build cf: bundled %d non-cf mod(s) into overrides/mods/: %v\n", len(bundled), bundled)
-	}
 	complete = true
 	return out, nil
 }
@@ -279,35 +219,6 @@ func (bc *buildContext) buildCurseForgeManifest() (curseforgeManifest, []manifes
 	return m, refs, skipped
 }
 
-// nonCFModsForBuild returns the manifestModRef list of every shared+client
-// mod whose source is not curseforge, in stable key order. These are the
-// mods the CF layout must bundle into overrides/mods/<key>/<jar> so the
-// launcher can pick them up at import time (manifest.files[] is cf-only).
-// Server-scope mods are excluded because CF publishes a single client
-// pack; the server zip is built via the default layout.
-func (bc *buildContext) nonCFModsForBuild() []manifestModRef {
-	var refs []manifestModRef
-	for _, key := range sortedLockKeys(bc.Lock.Mods) {
-		locked := bc.Lock.Mods[key]
-		scope := locked.Scope
-		if scope == "" {
-			scope = domain.ScopeShared
-		}
-		if scope == domain.ScopeServer {
-			continue
-		}
-		if locked.Source.Type == domain.SourceCurseForge {
-			continue
-		}
-		refs = append(refs, manifestModRef{
-			Key:     key,
-			Name:    locked.Name,
-			Version: locked.Version,
-		})
-	}
-	return refs
-}
-
 type manifestModRef struct {
 	Key       string
 	Name      string
@@ -316,12 +227,7 @@ type manifestModRef struct {
 	FileID    int
 }
 
-// renderCurseForgeModlistHTML builds a small HTML summary that mirrors the
-// modlist.html page CurseForge publishes on the modpack detail page. The
-// markup is intentionally minimal — no CSS, no JS — so the file
-// round-trips through the standard library's html.EscapeString. Both
-// curseforge and non-cf mods are listed. Curseforge mods link to the
-// project page; non-cf mods link to a path inside overrides/mods/.
+// renderCurseForgeModlistHTML summarizes the mods listed in the manifest.
 func renderCurseForgeModlistHTML(m curseforgeManifest, refs []manifestModRef) string {
 	var buf bytes.Buffer
 	buf.WriteString("<!DOCTYPE html>\n")
@@ -350,9 +256,6 @@ func renderCurseForgeModlistHTML(m curseforgeManifest, refs []manifestModRef) st
 		case r.ProjectID > 0:
 			fmt.Fprintf(&buf, "    <li><a href=\"https://www.curseforge.com/minecraft/mc-mods/%d\">%s</a> (%s)</li>\n",
 				r.ProjectID, html.EscapeString(label), html.EscapeString(ver))
-		case r.Key != "":
-			fmt.Fprintf(&buf, "    <li>%s (%s) [bundled: overrides/mods/%s/]</li>\n",
-				html.EscapeString(label), html.EscapeString(ver), html.EscapeString(r.Key))
 		default:
 			fmt.Fprintf(&buf, "    <li>%s (%s)</li>\n",
 				html.EscapeString(label), html.EscapeString(ver))

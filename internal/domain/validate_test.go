@@ -1,5 +1,5 @@
 // File: internal/domain/validate_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/domain/validate.go (ValidateSpec, ValidateLock, ValidateReleaseIndex, ValidateLoaderName, isValidScope, validateSourceMod).
 
 package domain
@@ -79,7 +79,12 @@ var _ = Describe("Validate", func() {
 			Expect(ValidateLock(PackLock{Loader: "forge", MinecraftVersion: "1.21.1", Mods: map[string]LockedMod{}})).To(HaveOccurred())
 		})
 
-		It("rejects empty mods", func() {
+		It("accepts an empty mods object produced by lock", func() {
+			lock := PackLock{Loader: "neoforge", MinecraftVersion: "1.21.1", Mods: map[string]LockedMod{}}
+			Expect(ValidateLock(lock)).To(Succeed())
+		})
+
+		It("rejects a missing mods object", func() {
 			Expect(ValidateLock(PackLock{Loader: "neoforge", MinecraftVersion: "1.21.1"})).To(HaveOccurred())
 		})
 

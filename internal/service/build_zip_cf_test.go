@@ -1,5 +1,5 @@
 // File: internal/service/build_zip_cf_test.go
-// Created: 2026-06-21
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/service/build_zip_cf.go (CurseForge modpack layout writer).
 
 package service
@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
+
+const cfLocalModKey = "local"
 
 var _ = Describe("buildCurseForgeManifest", func() {
 	It("filters to shared+client curseforge mods with modId/fileId and sorts by projectID", func() {
@@ -92,17 +95,12 @@ var _ = Describe("renderCurseForgeModlistHTML", func() {
 })
 
 var _ = Describe("BuildArtifactCF end-to-end", func() {
-	It("bundles curseforge mods into manifest and non-cf mods into overrides/mods/", func() {
+	It("writes only manifest, modlist, and overrides for CurseForge mods", func() {
 		dir := GinkgoT().TempDir()
 		wd, _ := os.Getwd()
 		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+		DeferCleanup(func() { restoreCFTestDir(wd) })
 
-		// Pre-seed the github-release cache so resolveModJar finds the jar
-		// without trying to download it (the test does not need network).
-		ghDir := filepath.Join(".mcmod", "cache", "github-release", "o", "r", "v1")
-		Expect(os.MkdirAll(ghDir, 0755)).To(Succeed())
-		writeValidTestJar(filepath.Join(ghDir, "a.jar"))
 		for _, item := range []struct{ modID, fileID string }{{"100", "1001"}, {"200", "2002"}, {"300", "3003"}} {
 			cacheDir := filepath.Join(".mcmod", "cache", "curseforge", item.modID, item.fileID)
 			Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
@@ -119,7 +117,6 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 				"shared-mod": {Name: "Shared", Scope: "shared", Source: domain.LockedSource{Type: "curseforge", ModID: 100, FileID: 1001, FileName: "a.jar"}},
 				"client-mod": {Name: "Client", Scope: "client", Source: domain.LockedSource{Type: "curseforge", ModID: 200, FileID: 2002, FileName: "a.jar"}},
 				"server-mod": {Name: "Server", Scope: "server", Source: domain.LockedSource{Type: "curseforge", ModID: 300, FileID: 3003, FileName: "a.jar"}},
-				"github-mod": {Name: "Github", Scope: "shared", Source: domain.LockedSource{Type: "github-release", Repo: "o/r", Tag: "v1", AssetName: "a.jar"}},
 			},
 		}
 		out, err := BuildArtifactCF(spec, lock, "1.21.1", true)
@@ -138,10 +135,9 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 		}
 		Expect(names).To(HaveKey("manifest.json"))
 		Expect(names).To(HaveKey("modlist.html"))
-		Expect(names).To(HaveKey("overrides/mods/github-mod/a.jar"))
+		Expect(names).NotTo(HaveKey("overrides/mods/github-mod/a.jar"))
 		Expect(names).NotTo(HaveKey("mods/a.jar"))
-		// Server-scope mod is omitted; github-source mod is omitted from
-		// manifest.files[] (it lives in overrides/mods/ instead).
+		// Server-scope mod is omitted from the manifest.
 		manifestBytes := readZipEntry(r, "manifest.json")
 		var m curseforgeManifest
 		Expect(json.Unmarshal(manifestBytes, &m)).To(Succeed())
@@ -149,16 +145,30 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 		ids := []int{m.Files[0].ProjectID, m.Files[1].ProjectID}
 		Expect(ids).To(ConsistOf(100, 200))
 
-		// modlist.html lists every shared+client mod (cf and non-cf alike).
-		// Server-scope mods are excluded.
+		// modlist.html lists the client and shared CurseForge mods.
 		htmlBytes := readZipEntry(r, "modlist.html")
 		html := string(htmlBytes)
 		Expect(html).To(ContainSubstring("<!DOCTYPE html>"))
 		Expect(html).To(ContainSubstring("Shared"))
 		Expect(html).To(ContainSubstring("Client"))
-		Expect(html).To(ContainSubstring("Github"))
-		Expect(html).To(ContainSubstring("overrides/mods/github-mod/"))
 		Expect(html).NotTo(ContainSubstring("Server"))
+	})
+
+	It("rejects a mixed-source pack before writing an artifact", func() {
+		dir := GinkgoT().TempDir()
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(dir)).To(Succeed())
+		DeferCleanup(func() { restoreCFTestDir(wd) })
+		spec := &domain.PackSpec{PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1", LoaderName: []string{"neoforge:1.0"}}
+		lock := &domain.PackLock{Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1", Mods: map[string]domain.LockedMod{
+			"cf":          {Scope: "shared", Source: domain.LockedSource{Type: "curseforge", ModID: 1, FileID: 2, FileName: "cf.jar"}},
+			cfLocalModKey: {Scope: "client", Source: domain.LockedSource{Type: domain.SourceLocal, Path: "local.jar"}},
+		}}
+		out, err := BuildArtifactCF(spec, lock, "1.21.1", true)
+		Expect(err).To(MatchError(ContainSubstring("client mod(s) cannot be represented in manifest: local")))
+		Expect(out).To(BeEmpty())
+		Expect(filepath.Join("releases", "v0.1.0", "p-1.21.1-neoforge-1.0-cf.zip")).NotTo(BeAnExistingFile())
 	})
 
 	It("rejects a fresh build when the target zip already exists and force is false", func() {
@@ -172,7 +182,7 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 		}
 		wd, _ := os.Getwd()
 		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+		DeferCleanup(func() { restoreCFTestDir(wd) })
 		cacheDir := filepath.Join(".mcmod", "cache", "curseforge", "1", "2")
 		Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
 		writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
@@ -198,7 +208,7 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 		}
 		wd, _ := os.Getwd()
 		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+		DeferCleanup(func() { restoreCFTestDir(wd) })
 		cacheDir := filepath.Join(".mcmod", "cache", "curseforge", "1", "2")
 		Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
 		writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
@@ -237,7 +247,7 @@ var _ = Describe("BuildArtifactCF overrides", func() {
 		dir := GinkgoT().TempDir()
 		wd, _ := os.Getwd()
 		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+		DeferCleanup(func() { restoreCFTestDir(wd) })
 
 		Expect(os.MkdirAll("config", 0755)).To(Succeed())
 		Expect(os.WriteFile("config/common.cfg", []byte("cfg"), 0644)).To(Succeed())
@@ -280,3 +290,15 @@ var _ = Describe("sortedLockKeys", func() {
 		Expect(strings.Join(keys, ",")).To(Equal("alpha,mu,zeta"))
 	})
 })
+
+// restoreCFTestDir restores the prior directory, or the package directory when
+// a different test already removed its temporary working directory.
+func restoreCFTestDir(wd string) {
+	const callerSkip = 0
+	if err := os.Chdir(wd); err == nil {
+		return
+	}
+	_, sourceFile, _, ok := runtime.Caller(callerSkip)
+	Expect(ok).To(BeTrue())
+	Expect(os.Chdir(filepath.Dir(sourceFile))).To(Succeed())
+}

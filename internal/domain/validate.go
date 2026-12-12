@@ -1,18 +1,26 @@
 // File: internal/domain/validate.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Validation for packspec.json per spec section 3 and 14.
 
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 )
 
-const absentSourceID = 0
+const (
+	absentSourceID = 0
+	loaderNeoForge = "neoforge"
+	loaderFabric   = "fabric"
+)
 
-var supportedLoaders = map[string]bool{"neoforge": true, "fabric": true}
+var (
+	supportedLoaders   = map[string]bool{loaderNeoForge: true, loaderFabric: true}
+	errLockModsMissing = errors.New("lock: mods must be an object")
+)
 
 // ValidateSpec validates a PackSpec and returns errors if invalid.
 func ValidateSpec(spec PackSpec) error {
@@ -158,8 +166,8 @@ func ValidateLock(lock PackLock) error {
 	if lock.MinecraftVersion == "" {
 		return fmt.Errorf("lock: minecraftVersion is required")
 	}
-	if len(lock.Mods) == 0 {
-		return fmt.Errorf("lock: mods must not be empty")
+	if lock.Mods == nil {
+		return errLockModsMissing
 	}
 	for key, mod := range lock.Mods {
 		if mod.Source.Type == "" {

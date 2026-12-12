@@ -1,5 +1,5 @@
 // File: internal/downloader/downloader.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Unified downloader entry point.
 
 package downloader
@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
@@ -23,7 +22,6 @@ import (
 const (
 	netutilLabelHeader   = "X-Netutil-Label"
 	responsePreviewLimit = 512
-	urlCacheDirMode      = 0o750
 )
 
 var (
@@ -124,18 +122,11 @@ func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) erro
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("curseforge download returned %d body=%q", resp.StatusCode, readBodyPreview(resp.Body, 512))
 	}
-	dlDir := filepath.Dir(cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName))
-	if err := os.MkdirAll(dlDir, 0755); err != nil {
-		return fmt.Errorf("curseforge cache dir: %w", err)
-	}
 	path := cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("curseforge cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache curseforge download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
 }
 
 // downloadURLToCache publishes a direct URL download only after the transfer
@@ -161,30 +152,8 @@ func downloadURLToCache(src *domain.LockedSource, label string) (retErr error) {
 		return fmt.Errorf("url download returned %d body=%q: %w", resp.StatusCode, readBodyPreview(resp.Body, responsePreviewLimit), errURLDownloadStatus)
 	}
 	path := cache.URLPath(src.URL, src.FileName)
-	if err := os.MkdirAll(filepath.Dir(path), urlCacheDirMode); err != nil {
-		return fmt.Errorf("create url cache dir: %w", err)
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".download-*")
-	if err != nil {
-		return fmt.Errorf("create url cache temp file: %w", err)
-	}
-	defer func() {
-		if err := os.Remove(file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			retErr = errors.Join(retErr, fmt.Errorf("remove URL cache temp file: %w", err))
-		}
-	}()
-	if _, err := io.Copy(file, resp.Body); err != nil {
-		copyErr := fmt.Errorf("copy url download: %w", err)
-		if closeErr := file.Close(); closeErr != nil {
-			return errors.Join(copyErr, fmt.Errorf("close URL cache temp file: %w", closeErr))
-		}
-		return copyErr
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close url cache temp file: %w", err)
-	}
-	if err := cache.AtomicMove(file.Name(), path); err != nil {
-		return fmt.Errorf("publish url cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache URL download: %w", err)
 	}
 	return nil
 }
@@ -201,18 +170,11 @@ func dlGitHub(src *domain.LockedSource, label string) error {
 		return fmt.Errorf("github download returned %d for %s body=%q", resp.StatusCode, assetURL, readBodyPreview(resp.Body, 512))
 	}
 
-	cacheDir := filepath.Dir(cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName))
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
-		return fmt.Errorf("github cache dir: %w", err)
-	}
 	path := cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("github cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache github download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
 }
 
 // readBodyPreview reads up to n bytes of body and returns it trimmed. The body

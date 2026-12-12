@@ -1,5 +1,5 @@
 // File: internal/cli/commands_build_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for `mcmod build` subcommand.
 
 package cli
@@ -68,7 +68,7 @@ var _ = Describe("build", func() {
 		Expect(stdout).To(ContainSubstring("-cf.zip"))
 	})
 
-	It("build with --build-type=cf reports cf mods missing modid and bundles non-cf mods into overrides/mods/", func() {
+	It("build with --build-type=cf rejects mods that cannot enter the manifest", func() {
 		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge"]}`)
 		ensureLocksDir(dir)
 		// Seed a cached jar for the curseforge mod so resolveModJar succeeds.
@@ -89,13 +89,12 @@ var _ = Describe("build", func() {
 			},
 		})
 		_, stderr, err := runCLI("build", "1.21.1", "neoforge", "--build-type", "cf", "--force")
-		Expect(err).NotTo(HaveOccurred())
+		Expect(err).To(HaveOccurred())
 		// cfbad (curseforge source but no modId/fileId) is reported as
 		// omitted from the manifest.
-		Expect(stderr).To(ContainSubstring("omitted from manifest"))
+		Expect(stderr).To(ContainSubstring("cannot be represented in manifest"))
 		Expect(stderr).To(ContainSubstring("cfbad"))
-		// gh is non-cf and is bundled into overrides/mods/.
-		Expect(stderr).To(ContainSubstring("bundled"))
+		// gh is non-cf and cannot enter the manifest.
 		Expect(stderr).To(ContainSubstring("gh"))
 	})
 
