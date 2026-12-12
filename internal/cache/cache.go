@@ -1,12 +1,15 @@
 // File: internal/cache/cache.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Cache management for downloaded files.
 
 package cache
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -76,6 +79,51 @@ func AtomicMove(src, dst string) error {
 		return err
 	}
 	return os.Rename(src, dst)
+}
+
+var errEmptyDownload = errors.New("empty response")
+
+// StoreDownload streams a downloaded file to a temporary cache file and
+// publishes it only after the full response has been copied and closed.
+// It returns the SHA256 digest of the downloaded bytes.
+func StoreDownload(path string, body io.Reader) (digest string, retErr error) {
+	const (
+		minimumDownloadSize  = 1
+		emptyDownloadDigest  = ""
+		downloadCacheDirMode = 0o750
+	)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, downloadCacheDirMode); err != nil {
+		return emptyDownloadDigest, fmt.Errorf("create download cache directory: %w", err)
+	}
+	f, err := os.CreateTemp(dir, ".mcmod-download-*")
+	if err != nil {
+		return emptyDownloadDigest, fmt.Errorf("create temporary download: %w", err)
+	}
+	tempPath := f.Name()
+	defer func() {
+		if err := f.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			retErr = errors.Join(retErr, fmt.Errorf("close temporary download: %w", err))
+		}
+		if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove temporary download: %w", err))
+		}
+	}()
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(f, hash), body)
+	if err != nil {
+		return emptyDownloadDigest, fmt.Errorf("copy download: %w", err)
+	}
+	if size < minimumDownloadSize {
+		return emptyDownloadDigest, fmt.Errorf("copy download: %w", errEmptyDownload)
+	}
+	if err := f.Close(); err != nil {
+		return emptyDownloadDigest, fmt.Errorf("close temporary download: %w", err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return emptyDownloadDigest, fmt.Errorf("publish download: %w", err)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // EnsureCacheDir creates the .mcmod/cache directory.

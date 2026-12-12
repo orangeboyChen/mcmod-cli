@@ -1,5 +1,5 @@
 // File: internal/downloader/downloader.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Unified downloader entry point.
 
 package downloader
@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
@@ -110,18 +109,11 @@ func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) erro
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("curseforge download returned %d body=%q", resp.StatusCode, readBodyPreview(resp.Body, 512))
 	}
-	dlDir := filepath.Dir(cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName))
-	if err := os.MkdirAll(dlDir, 0755); err != nil {
-		return fmt.Errorf("curseforge cache dir: %w", err)
-	}
 	path := cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("curseforge cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache curseforge download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
 }
 
 func dlGitHub(src *domain.LockedSource, label string) error {
@@ -136,18 +128,11 @@ func dlGitHub(src *domain.LockedSource, label string) error {
 		return fmt.Errorf("github download returned %d for %s body=%q", resp.StatusCode, assetURL, readBodyPreview(resp.Body, 512))
 	}
 
-	cacheDir := filepath.Dir(cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName))
-	if err := os.MkdirAll(cacheDir, 0755); err != nil {
-		return fmt.Errorf("github cache dir: %w", err)
-	}
 	path := cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName)
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("github cache file: %w", err)
+	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
+		return fmt.Errorf("cache github download: %w", err)
 	}
-	defer f.Close()
-	_, err = io.Copy(f, resp.Body)
-	return err
+	return nil
 }
 
 // readBodyPreview reads up to n bytes of body and returns it trimmed. The body
