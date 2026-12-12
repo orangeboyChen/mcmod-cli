@@ -84,6 +84,15 @@ Examples:
 				if t == "both" {
 					targets = []string{"client", "server"}
 				}
+				if t == "both" && buildType != "cf" {
+					if err := service.ValidateBothBuildTargets(spec, lock); err != nil {
+						if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "error: build %s %s: %v\n", mcVersion, ld, err); writeErr != nil {
+							return fmt.Errorf("build: write target error: %w", writeErr)
+						}
+						failed = true
+						continue
+					}
+				}
 				// Per spec 7.5 success stdout, print "built <mc> <loader>" only
 				// after every requested artifact has been produced.
 				buildErr := false

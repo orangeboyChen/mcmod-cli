@@ -25,6 +25,18 @@ mcmod version
 mod to have a CurseForge `modId` and `fileId` in the lock. A mixed-source pack
 fails with a hint to use `--build-type all`; the CF zip remains manifest-only.
 
+The default `--target both` checks that both the client and server targets
+have mods before writing either zip. A pack with only client mods returns
+`no mods for target server` and suggests `--target client`:
+
+```text
+$ mcmod build 1.21.1 neoforge
+error: build 1.21.1 neoforge: no mods for target server
+hint: use --target client
+$ mcmod build 1.21.1 neoforge --target client
+artifact client: releases/v0.1.0/example-1.21.1-neoforge-21.1.219-client.zip
+```
+
 The root command also accepts `-v` and `--version`; both flags print the same
 hard-coded release version as `mcmod version`.
 

@@ -128,6 +128,27 @@ var _ = Describe("build", func() {
 		_, _, err := runCLI("build", "1.21.1", "neoforge", "--build-type", "all", "--force")
 		Expect(err).NotTo(HaveOccurred())
 	})
+	It("default both rejects a client-only pack before writing a zip", func() {
+		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"],"mods":{"client-mod":{"scope":"client","source":{"type":"local","path":"client.jar"}}}}`)
+		ensureLocksDir(dir)
+		writeCLIJar(filepath.Join(dir, "client.jar"))
+		writeLockJSON(dir, "1.21.1", "neoforge", &domain.PackLock{
+			Loader: "neoforge", LoaderVersion: "21.1.219", MinecraftVersion: "1.21.1",
+			Mods: map[string]domain.LockedMod{
+				"client-mod": {Name: "Client", Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: "client.jar", FileName: "client.jar"}},
+			},
+		})
+		_, stderr, err := runCLI("build", "1.21.1", "neoforge")
+		Expect(err).To(HaveOccurred())
+		Expect(stderr).To(ContainSubstring("no mods for target server"))
+		Expect(stderr).To(ContainSubstring("--target client"))
+		_, statErr := os.Stat(filepath.Join(dir, "releases"))
+		Expect(os.IsNotExist(statErr)).To(BeTrue())
+
+		_, _, err = runCLI("build", "1.21.1", "neoforge", "--target", domain.ScopeClient)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("build with invalid --build-type errors", func() {
 		chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge"]}`)
 		_, stderr, err := runCLI("build", "1.21.1", "neoforge", "--build-type", "bogus")

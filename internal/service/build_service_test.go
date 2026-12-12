@@ -16,6 +16,11 @@ import (
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
+const (
+	testClientOnlyModKey = "client-mod"
+	testClientOnlyJar    = "client.jar"
+)
+
 var _ = Describe("Service additional build coverage", func() {
 	It("BuildArtifactAndReturnPath client target returns zip path", func() {
 		dir := GinkgoT().TempDir()
@@ -240,6 +245,19 @@ var _ = Describe("Service build --force", func() {
 })
 
 var _ = Describe("Service BuildArtifact end-to-end", func() {
+	It("rejects a client-only both build during preflight", func() {
+		spec := &domain.PackSpec{PackName: "client-only", PackVersion: "1", Mods: map[string]domain.ModSpec{
+			testClientOnlyModKey: {Scope: domain.ScopeClient, Source: domain.ModSource{Type: "local", Path: testClientOnlyJar}},
+		}}
+		lock := &domain.PackLock{Loader: "neoforge", Mods: map[string]domain.LockedMod{
+			testClientOnlyModKey: {Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: testClientOnlyJar, FileName: testClientOnlyJar}},
+		}}
+		err := ValidateBothBuildTargets(spec, lock)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no mods for target server"))
+		Expect(BuildArtifactWith(spec, lock, "1.21.1", buildTargetBoth, false)).NotTo(Succeed())
+	})
+
 	It("BuildArtifact fails when no mods are present", func() {
 		dir := GinkgoT().TempDir()
 		orig, _ := os.Getwd()
