@@ -1,14 +1,17 @@
 // File: internal/netutil/backoff.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: HTTP retry with exponential backoff and jitter for transient
-// errors (rate limits and 5xx). Honours Retry-After hints when present.
+// errors (rate limits and 5xx). Honors Retry-After hints when present.
 
+// Package netutil provides HTTP requests with bounded retry behavior.
 package netutil
 
 import (
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/big"
 	"net/http"
 	"os"
 	"strconv"
@@ -16,14 +19,37 @@ import (
 	"time"
 )
 
-// RetryConfig controls the backoff loop used by DoWithRetry. Zero values fall
-// back to defaults that are appropriate for a CLI: at most 4 attempts over
-// roughly 6 seconds total, jittered to avoid lockstep retries.
-type RetryConfig struct {
-	MaxAttempts int           // total attempts (>=1)
-	BaseDelay   time.Duration // first sleep between attempts
-	MaxDelay    time.Duration // optional cap on any single sleep; 0 = no cap
-}
+type (
+
+	// RetryConfig controls the backoff loop used by DoWithRetry. Zero values fall
+	// back to defaults that are appropriate for a CLI: at most 4 attempts over
+	// roughly 6 seconds total, jittered to avoid lockstep retries.
+	RetryConfig struct {
+		MaxAttempts int           // total attempts (>=1)
+		BaseDelay   time.Duration // first sleep between attempts
+		MaxDelay    time.Duration // optional cap on any single sleep; 0 = no cap
+	}
+)
+
+var (
+	errNoResponse = errors.New("netutil: retry loop exited without response")
+
+	// MaxDelay defaults to 0 meaning "no cap" so a long retry budget keeps
+	// growing the backoff. Callers that want a cap should set it explicitly.
+
+	// Logf is the destination for retry progress messages. Defaults to log.Print
+	// which writes to stderr. Tests can swap it for io.Discard to silence output.
+	Logf = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+
+	// labelForRequest extracts a short label for log messages. If the caller
+	// attached an X-Netutil-Label header to the request, that wins; otherwise we
+	// fall back to the URL's host+path.
+
+	// DefaultRetry is the package-wide default used by DoWithRetry. Tests can
+	// overwrite this with SetDefaultRetry to keep the suite fast even when a
+	// remote endpoint keeps failing.
+	DefaultRetry = RetryConfig{}.withDefaults()
+)
 
 func (c RetryConfig) withDefaults() RetryConfig {
 	if c.MaxAttempts < 1 {
@@ -32,30 +58,17 @@ func (c RetryConfig) withDefaults() RetryConfig {
 	if c.BaseDelay <= 0 {
 		c.BaseDelay = 250 * time.Millisecond
 	}
-	// MaxDelay defaults to 0 meaning "no cap" so a long retry budget keeps
-	// growing the backoff. Callers that want a cap should set it explicitly.
+
 	_ = c.MaxDelay
 	return c
 }
 
-// Logf is the destination for retry progress messages. Defaults to log.Print
-// which writes to stderr. Tests can swap it for io.Discard to silence output.
-var Logf = func(format string, args ...interface{}) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
-
-// labelForRequest extracts a short label for log messages. If the caller
-// attached an X-Netutil-Label header to the request, that wins; otherwise we
-// fall back to the URL's host+path.
 func labelForRequest(req *http.Request) string {
 	if v := req.Header.Get("X-Netutil-Label"); v != "" {
 		return v
 	}
 	return req.URL.Host + req.URL.Path
 }
-
-// DefaultRetry is the package-wide default used by DoWithRetry. Tests can
-// overwrite this with SetDefaultRetry to keep the suite fast even when a
-// remote endpoint keeps failing.
-var DefaultRetry = RetryConfig{}.withDefaults()
 
 // SetDefaultRetry replaces DefaultRetry and returns a function that restores
 // the previous value. Intended for use in test setup/teardown.
@@ -103,9 +116,7 @@ func DoWithRetry(client *http.Client, req *http.Request, cfg RetryConfig) (*http
 		}
 		// Read up to 512 bytes of the body so the operator can see *why* the
 		// server rejected us (e.g. CF rate-limit message, CF modId not found).
-		bodyPreview := readBodyPreview(resp.Body, 512)
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+		bodyPreview := drainResponse(resp.Body, label)
 		Logf("netutil: %s backoff: attempt %d/%d returned transient status %d body=%q", label, attempt, cfg.MaxAttempts, resp.StatusCode, bodyPreview)
 		lastResp = resp
 		if attempt == cfg.MaxAttempts {
@@ -126,7 +137,18 @@ func DoWithRetry(client *http.Client, req *http.Request, cfg RetryConfig) (*http
 	if lastResp != nil {
 		return lastResp, cfg.MaxAttempts, nil
 	}
-	return nil, cfg.MaxAttempts, fmt.Errorf("netutil: retry loop exited without response")
+	return nil, cfg.MaxAttempts, errNoResponse
+}
+
+func drainResponse(body io.ReadCloser, label string) string {
+	preview := readBodyPreview(body, 512)
+	if _, err := io.Copy(io.Discard, body); err != nil {
+		Logf("netutil: %s drain response: %v", label, err)
+	}
+	if err := body.Close(); err != nil {
+		Logf("netutil: %s close response: %v", label, err)
+	}
+	return preview
 }
 
 // shouldRetry reports whether the status code is one we treat as transient.
@@ -180,7 +202,12 @@ func computeDelay(cfg RetryConfig, attempt int, extra time.Duration) time.Durati
 		d = cfg.MaxDelay
 	}
 	// Jitter ±25% so 21 parallel locks don't lockstep.
-	jitter := time.Duration(rand.Int63n(int64(d) / 2))
+	jitterRange := big.NewInt(max(1, int64(d)/2))
+	jitterValue, err := rand.Int(rand.Reader, jitterRange)
+	if err != nil {
+		return d + extra
+	}
+	jitter := time.Duration(jitterValue.Int64())
 	d = d - d/4 + jitter
 	if d < 0 {
 		d = 0
@@ -196,7 +223,7 @@ func sleepBackoff(cfg RetryConfig, attempt int, extra time.Duration) {
 // GetWithRetry is the http.Get equivalent of DoWithRetry. It builds a GET
 // request for url and runs it through the same retry loop.
 func GetWithRetry(client *http.Client, url string, cfg RetryConfig) (*http.Response, int, error) {
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", url, http.NoBody)
 	if err != nil {
 		return nil, 0, err
 	}

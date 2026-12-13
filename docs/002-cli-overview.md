@@ -19,23 +19,41 @@ mcmod config [set-cf-key <key>]
 mcmod set cf-key <key> [--project] [--global]
 mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
 mcmod version
+mcmod help [command]
+```
+
+Run `mcmod --help` to see every command family in the `Usage:` block,
+including `lock tree`, `validate`, `config`, `version`, and `help`:
+
+```text
+Usage:
+  mcmod lock tree [<minecraftVersion>] [<loader>]
+  mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
+  mcmod config [set-cf-key <key>]
+  mcmod version
+  mcmod help [command]
 ```
 
 `mcmod build 1.21.1 neoforge --build-type cf` requires every shared/client
 mod to have a CurseForge `modId` and `fileId` in the lock. A mixed-source pack
 fails with a hint to use `--build-type all`; the CF zip remains manifest-only.
 
-The default `--target both` checks that both the client and server targets
-have mods before writing either zip. A pack with only client mods returns
-`no mods for target server` and suggests `--target client`:
+For `--build-type all`, two selected mods whose jar paths end in the same
+filename are rejected before an artifact is written. For example, if
+`alpha/mod.jar` and `beta/mod.jar` are both selected:
 
 ```text
-$ mcmod build 1.21.1 neoforge
-error: build 1.21.1 neoforge: no mods for target server
-hint: use --target client
 $ mcmod build 1.21.1 neoforge --target client
-artifact client: releases/v0.1.0/example-1.21.1-neoforge-21.1.219-client.zip
+error: build 1.21.1 neoforge client: build: duplicate mod jar filename "mod.jar" for "alpha" and "beta"
+hint: use distinct jar filenames
 ```
+
+The default `--target both` checks that both targets contain mods, resolves
+their JARs, and validates both mod sets before writing either ZIP. For a pack
+with only client mods, `mcmod build 1.21.1 neoforge` exits with
+`no mods for target server` and `hint: use --target client`; no ZIP is written.
+Use `--target client` to build that pack. A missing server JAR or duplicate
+server JAR filename also fails before the client ZIP is written.
 
 The root command also accepts `-v` and `--version`; both flags print the same
 hard-coded release version as `mcmod version`.

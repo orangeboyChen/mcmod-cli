@@ -25,57 +25,17 @@ Examples:
   mcmod validate                          # validate default packspec.json
   mcmod validate --spec packspec.json
   mcmod validate --lock locks/dependencies/1.21.1-neoforge.json`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if releaseIndex != "" {
-				data, err := os.ReadFile(releaseIndex)
-				if err != nil {
-					return fmt.Errorf("validate: read release index\nhint: check file path: %s", releaseIndex)
-				}
-				var ri domain.ReleaseIndex
-				if err := json.Unmarshal(data, &ri); err != nil {
-					return fmt.Errorf("validate: unmarshal release index: %w", err)
-				}
-				if err := domain.ValidateReleaseIndex(ri); err != nil {
-					return fmt.Errorf("validate: %w", err)
-				}
-				fmt.Println("Release index is valid")
-			} else if specPath != "" {
-				data, err := os.ReadFile(specPath)
-				if err != nil {
-					return fmt.Errorf("validate: read spec\nhint: check file path: %s", specPath)
-				}
-				var spec domain.PackSpec
-				if err := json.Unmarshal(data, &spec); err != nil {
-					return fmt.Errorf("validate: unmarshal spec: %w", err)
-				}
-				if err := domain.ValidateSpec(spec); err != nil {
-					return fmt.Errorf("validate: %w", err)
-				}
-				fmt.Println("packspec.json is valid")
-			} else if lockFile != "" {
-				data, err := os.ReadFile(lockFile)
-				if err != nil {
-					return fmt.Errorf("validate: read lock\nhint: check file path: %s", lockFile)
-				}
-				var lock domain.PackLock
-				if err := json.Unmarshal(data, &lock); err != nil {
-					return fmt.Errorf("validate: unmarshal lock: %w", err)
-				}
-				if err := domain.ValidateLock(lock); err != nil {
-					return fmt.Errorf("validate: %w", err)
-				}
-				fmt.Println("Lock file is valid")
-			} else {
-				spec, err := domain.ReadPackSpec(".")
-				if err != nil {
-					return fmt.Errorf("validate: read packspec\nhint: run in a project with packspec.json")
-				}
-				if err := domain.ValidateSpec(*spec); err != nil {
-					return fmt.Errorf("validate: %w", err)
-				}
-				fmt.Println("packspec.json is valid")
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch {
+			case releaseIndex != "":
+				return validateReleaseIndexFile(cmd, releaseIndex)
+			case specPath != "":
+				return validateSpecFile(cmd, specPath)
+			case lockFile != "":
+				return validateLockFile(cmd, lockFile)
+			default:
+				return validateDefaultSpec(cmd)
 			}
-			return nil
 		},
 	}
 	cmd.Flags().StringVar(&specPath, "spec", "", "Path to packspec.json")
@@ -83,4 +43,48 @@ Examples:
 	cmd.Flags().StringVar(&releaseIndex, "release-index", "", "Path to release index")
 
 	return cmd
+}
+
+func validateReleaseIndexFile(cmd *cobra.Command, path string) error {
+	return validateJSONFile(cmd, path, errValidateReadReleaseIndexHintCheck, "release index", "Release index is valid", domain.ValidateReleaseIndex)
+}
+
+func validateSpecFile(cmd *cobra.Command, path string) error {
+	return validateJSONFile(cmd, path, errValidateReadSpecHintCheckFile, "spec", "packspec.json is valid", domain.ValidateSpec)
+}
+
+func validateLockFile(cmd *cobra.Command, path string) error {
+	return validateJSONFile(cmd, path, errValidateReadLockHintCheckFile, "lock", "Lock file is valid", domain.ValidateLock)
+}
+
+func validateJSONFile[T any](cmd *cobra.Command, path string, readErr error, kind, success string, validate func(T) error) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%w%s", readErr, path)
+	}
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("validate: unmarshal %s: %w", kind, err)
+	}
+	if err := validate(value); err != nil {
+		return fmt.Errorf("validate: %w", err)
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), success); err != nil {
+		return fmt.Errorf("write validation result: %w", err)
+	}
+	return nil
+}
+
+func validateDefaultSpec(cmd *cobra.Command) error {
+	spec, err := domain.ReadPackSpec(".")
+	if err != nil {
+		return errValidateReadPackspec
+	}
+	if err := domain.ValidateSpec(*spec); err != nil {
+		return fmt.Errorf("validate: %w", err)
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "packspec.json is valid"); err != nil {
+		return fmt.Errorf("write validation result: %w", err)
+	}
+	return nil
 }

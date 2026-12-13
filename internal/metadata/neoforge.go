@@ -6,24 +6,40 @@ package metadata
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"strings"
 )
 
-// DepInfo represents a mod dependency.
-type DepInfo struct {
-	ModID    string
-	Ref      string
-	Required bool
-}
+type (
+	// DepInfo represents a mod dependency.
+	DepInfo struct {
+		ModID    string
+		Ref      string
+		Required bool
+	}
+
+	// ModInfo is generic jar metadata.
+	ModInfo struct {
+		ModID        string
+		Version      string
+		Dependencies []DepInfo
+	}
+)
+
+var errNoNeoForgeModID = errors.New("neoforge: no modid found in jar metadata")
 
 // ReadNeoForgeMetadata reads mod info from a jar's neoforge.mods.toml.
-func ReadNeoForgeMetadata(jarPath string) (*ModInfo, error) {
+func ReadNeoForgeMetadata(jarPath string) (result *ModInfo, retErr error) {
 	r, err := zip.OpenReader(jarPath)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close neoforge jar: %w", err))
+		}
+	}()
 
 	var info ModInfo
 	// targetFiles is ordered by preference. Only the first file that is
@@ -50,7 +66,7 @@ func ReadNeoForgeMetadata(jarPath string) (*ModInfo, error) {
 	}
 
 	if info.ModID == tomlEmpty {
-		return nil, fmt.Errorf("neoforge: no modid found in jar metadata")
+		return nil, errNoNeoForgeModID
 	}
 	return &info, nil
 }
@@ -174,8 +190,8 @@ func firstTOMLTableValue(data []byte, keys ...string) (string, bool) {
 	return tomlEmpty, false
 }
 
-func parseSimpleTOML(data []byte) map[string]interface{} {
-	result := make(map[string]interface{})
+func parseSimpleTOML(data []byte) map[string]any {
+	result := make(map[string]any)
 	lines := strings.Split(string(data), tomlNewline)
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -188,11 +204,4 @@ func parseSimpleTOML(data []byte) map[string]interface{} {
 		}
 	}
 	return result
-}
-
-// ModInfo is generic jar metadata.
-type ModInfo struct {
-	ModID        string
-	Version      string
-	Dependencies []DepInfo
 }

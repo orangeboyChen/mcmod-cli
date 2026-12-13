@@ -5,8 +5,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 )
 
@@ -17,7 +15,8 @@ import (
 // SetHelpTemplate on every command so the default --help implementation
 // in cobra uses it instead of its built-in "Long + UsageString" path
 // (which would otherwise print the Long block twice).
-const fullHelpTemplate = `{{.Long | trimTrailingWhitespaces}}
+const (
+	fullHelpTemplate = `{{.Long | trimTrailingWhitespaces}}
 
 Usage:
   mcmod set cf-key <key>
@@ -31,12 +30,17 @@ Usage:
   mcmod lock delete [<minecraftVersion>] [<loader>]
   mcmod lock delete <minecraftVersion> <loader> <key>
   mcmod lock add <minecraftVersion> <loader> <key> [options]
+  mcmod lock tree [<minecraftVersion>] [<loader>]
   mcmod lock release set [<minecraftVersion>] [<loader>] --version <packVersion> --type github-release --repo <owner/repo> --tag <tag> [options]
   mcmod lock release list [<minecraftVersion>]
   mcmod lock release show <minecraftVersion> <packVersion>
   mcmod lock release delete <minecraftVersion> <packVersion> [<loader>] [--target client|server|both]
   mcmod build [<minecraftVersion>] [<loader>] [options]
   mcmod tree [<minecraftVersion>] [<loader>]
+  mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
+  mcmod config [set-cf-key <key>]
+  mcmod version
+  mcmod help [command]
 {{- if .HasAvailableLocalFlags}}
 
 Flags:
@@ -47,9 +51,9 @@ Global options:
   -v, --version             Print version information
 `
 
-// rootLong is the long description for the root command. It is rendered by
-// fullHelpTemplate into the first paragraph of `mcmod --help` output.
-const rootLong = `mcmod is a CLI for managing Minecraft modpack specifications,
+	// rootLong is the long description for the root command. It is rendered by
+	// fullHelpTemplate into the first paragraph of `mcmod --help` output.
+	rootLong = `mcmod is a CLI for managing Minecraft modpack specifications,
 dependency locks, jar resolution, downloading, build artifacts, and release indexes.
 
 Top-level commands:
@@ -68,6 +72,7 @@ Error format:
   hint:   <actionable fix>
 
 See "mcmod <command> --help" for command-specific help.`
+)
 
 // fallbackLong returns a Long description derived from the command's
 // own Short field. Used by applyHelpTemplate to populate Long for
@@ -75,7 +80,7 @@ See "mcmod <command> --help" for command-specific help.`
 // in fullHelpTemplate resolves to the Short text instead of an empty
 // paragraph.
 func fallbackLong(c *cobra.Command) string {
-	return fmt.Sprintf("%s", c.Short)
+	return c.Short
 }
 
 func init() {

@@ -8,11 +8,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/config"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 	"github.com/orangeboyChen/mcmod-cli/internal/netutil"
+)
+
+type (
+	cfSearchResult struct {
+		ID   int    `json:"id"`
+		Slug string `json:"slug"`
+		Name string `json:"name"`
+	}
+	cfSearchResponse struct {
+		Data []cfSearchResult `json:"data"`
+	}
 )
 
 // ResolveCurseForgeByQuery searches CurseForge for mods whose name matches
@@ -29,12 +41,15 @@ func ResolveCurseForgeByQuery(query, mcVersion, loader string, modKey ...string)
 	}
 	cfKey := config.GetCFKey()
 	if cfKey == "" {
-		return nil, fmt.Errorf("CurseForge API key not set")
+		return nil, errCurseForgeAPIKeyNotSet
 	}
 
 	normQ := domain.NormalizeKey(query)
 
-	req, _ := http.NewRequest("GET", CFBaseURL+"/mods/search", nil)
+	req, reqErr := http.NewRequest("GET", CFBaseURL+"/mods/search", http.NoBody)
+	if reqErr != nil {
+		return nil, fmt.Errorf("create HTTP request: %w", reqErr)
+	}
 	labelHTTP(req)
 	q := req.URL.Query()
 	q.Set("gameId", "432")
@@ -42,91 +57,96 @@ func ResolveCurseForgeByQuery(query, mcVersion, loader string, modKey ...string)
 	q.Set("searchFilter", query)
 	q.Set("pageSize", "50")
 	if loaderType := LoaderToCF(loader); loaderType != 0 {
-		q.Set("modLoaderType", fmt.Sprintf("%d", loaderType))
+		q.Set("modLoaderType", strconv.Itoa(loaderType))
 	}
 	q.Set("sortField", "6") // 6 = TotalDownloads, descending
 	req.URL.RawQuery = q.Encode()
-	req.Header.Set("x-api-key", cfKey)
+	req.Header.Set("X-Api-Key", cfKey)
 
 	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
 	if err != nil {
 		return nil, fmt.Errorf("curseforge search failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("curseforge search returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("%w%d", errCurseforgeSearchReturned, resp.StatusCode)
 	}
 
-	type Resp struct {
-		Data []struct {
-			ID   int    `json:"id"`
-			Slug string `json:"slug"`
-			Name string `json:"name"`
-		} `json:"data"`
-	}
-	var r Resp
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	var response cfSearchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
 		return nil, fmt.Errorf("decode failed: %w", err)
 	}
+	candidates := scoreCurseForgeResults(response.Data, normQ)
+	modID, err := chooseCurseForgeModID(candidates, query, normQ, loader, cfKey)
+	if err != nil {
+		return nil, err
+	}
+	fileID, fileName, err := findCurseForgeFile(modID, mcVersion, loader)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.LockedSource{Type: domain.SourceCurseForge, ModID: modID, FileID: fileID, FileName: fileName}, nil
+}
 
-	var cands []cfCandidate
-	for _, m := range r.Data {
-		ns := domain.NormalizeKey(m.Slug)
-		nn := domain.NormalizeKey(m.Name)
+func scoreCurseForgeResults(results []cfSearchResult, normalizedQuery string) []cfCandidate {
+	candidates := make([]cfCandidate, 0, len(results))
+	for _, result := range results {
+		slug := domain.NormalizeKey(result.Slug)
+		name := domain.NormalizeKey(result.Name)
 		switch {
-		case ns == normQ || nn == normQ:
-			cands = append(cands, cfCandidate{ID: m.ID, Name: m.Name, Slug: m.Slug, Score: 0})
-		case strings.HasPrefix(ns, normQ+"-"):
-			cands = append(cands, cfCandidate{ID: m.ID, Name: m.Name, Slug: m.Slug, Score: 1})
-		case strings.Contains(ns, normQ) || strings.Contains(nn, normQ):
-			cands = append(cands, cfCandidate{ID: m.ID, Name: m.Name, Slug: m.Slug, Score: 2})
+		case slug == normalizedQuery || name == normalizedQuery:
+			candidates = append(candidates, cfCandidate{ID: result.ID, Name: result.Name, Slug: result.Slug, Score: 0})
+		case strings.HasPrefix(slug, normalizedQuery+"-"):
+			candidates = append(candidates, cfCandidate{ID: result.ID, Name: result.Name, Slug: result.Slug, Score: 1})
+		case strings.Contains(slug, normalizedQuery) || strings.Contains(name, normalizedQuery):
+			candidates = append(candidates, cfCandidate{ID: result.ID, Name: result.Name, Slug: result.Slug, Score: 2})
 		}
 	}
+	return candidates
+}
+
+func chooseCurseForgeModID(candidates []cfCandidate, query, normalizedQuery, loader, cfKey string) (int, error) {
 	hasExact := false
-	for _, c := range cands {
-		if c.Score == 0 {
+	for _, candidate := range candidates {
+		if candidate.Score == 0 {
 			hasExact = true
 			break
 		}
 	}
 	if !hasExact {
-		// Fallback: search by exact slug, which CF indexes reliably even when
-		// searchFilter cannot match queries that contain decorative characters
-		// or returns the add-on family first.
-		slugHits, slugErr := curseForgeSearchBySlug(cfKey, normQ, loader)
-		if slugErr == nil && len(slugHits) > 0 {
-			cands = slugHits
-		} else if len(cands) == 0 {
-			return nil, fmt.Errorf("curseforge: no high-confidence match for query %q", query)
+		slugHits, err := curseForgeSearchBySlug(cfKey, normalizedQuery, loader)
+		if err == nil && len(slugHits) > 0 {
+			candidates = slugHits
+		} else if len(candidates) == 0 {
+			return 0, fmt.Errorf("%w%q", errCurseforgeNoHighConfidenceMatchFor, query)
 		}
 	}
-	// Pick best score. If multiple candidates share the best score the API has
-	// already sorted them by TotalDownloads desc, so the first one wins.
-	best := cands[0].Score
-	bestCands := []cfCandidate{cands[0]}
-	for _, c := range cands[1:] {
-		if c.Score < best {
-			best = c.Score
-			bestCands = []cfCandidate{c}
-		} else if c.Score == best {
-			bestCands = append(bestCands, c)
-		}
-	}
-	if len(bestCands) > 1 {
-		names := make([]string, len(bestCands))
-		for i, c := range bestCands {
-			names[i] = fmt.Sprintf("modId=%d name=%s slug=%s", c.ID, c.Name, c.Slug)
-		}
-		return nil, fmt.Errorf("curseforge: multiple matches for %q: %s", query, strings.Join(names, ", "))
-	}
+	return uniqueCurseForgeCandidateID(candidates, query)
+}
 
-	modID := cands[0].ID
-	// Resolve the matching file for (modID, mcVersion, loader).
-	fileID, fileName, err := findCurseForgeFile(modID, mcVersion, loader)
-	if err != nil {
-		return nil, err
+func uniqueCurseForgeCandidateID(candidates []cfCandidate, query string) (int, error) {
+	best := candidates[0].Score
+	bestCandidates := []cfCandidate{candidates[0]}
+	for _, candidate := range candidates[1:] {
+		if candidate.Score < best {
+			best = candidate.Score
+			bestCandidates = []cfCandidate{candidate}
+		} else if candidate.Score == best {
+			bestCandidates = append(bestCandidates, candidate)
+		}
 	}
-	return &domain.LockedSource{Type: "curseforge", ModID: modID, FileID: fileID, FileName: fileName}, nil
+	if len(bestCandidates) > 1 {
+		names := make([]string, len(bestCandidates))
+		for i, candidate := range bestCandidates {
+			names[i] = fmt.Sprintf("modId=%d name=%s slug=%s", candidate.ID, candidate.Name, candidate.Slug)
+		}
+		return 0, fmt.Errorf("%w%q: %s", errCurseforgeMultipleMatchesFor, query, strings.Join(names, ", "))
+	}
+	return bestCandidates[0].ID, nil
 }
 
 // ResolveCurseForgeByID locks an already-known (modID, fileID) pair
@@ -141,16 +161,23 @@ func ResolveCurseForgeByID(modID, fileID int, modKey ...string) (*domain.LockedS
 	}
 	cfKey := config.GetCFKey()
 	url := fmt.Sprintf("%s/mods/%d/files/%d", CFBaseURL, modID, fileID)
-	req, _ := http.NewRequest("GET", url, nil)
+	req, reqErr := http.NewRequest("GET", url, http.NoBody)
+	if reqErr != nil {
+		return nil, fmt.Errorf("create HTTP request: %w", reqErr)
+	}
 	labelHTTP(req)
-	req.Header.Set("x-api-key", cfKey)
+	req.Header.Set("X-Api-Key", cfKey)
 	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
 	if err != nil {
 		return nil, fmt.Errorf("curseforge file detail failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("curseforge file detail returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("%w%d", errCurseforgeFileDetailReturned, resp.StatusCode)
 	}
 
 	type Resp struct {
@@ -165,7 +192,7 @@ func ResolveCurseForgeByID(modID, fileID int, modKey ...string) (*domain.LockedS
 	}
 
 	return &domain.LockedSource{
-		Type:     "curseforge",
+		Type:     domain.SourceCurseForge,
 		ModID:    modID,
 		FileID:   fileID,
 		FileName: r.Data.FileName,
@@ -184,9 +211,12 @@ func ResolveCurseForgeBySlug(slug, mcVersion, loader string, modKey ...string) (
 	}
 	cfKey := config.GetCFKey()
 	if cfKey == "" {
-		return nil, fmt.Errorf("CurseForge API key not set")
+		return nil, errCurseForgeAPIKeyNotSet
 	}
-	req, _ := http.NewRequest("GET", CFBaseURL+"/mods/search", nil)
+	req, reqErr := http.NewRequest("GET", CFBaseURL+"/mods/search", http.NoBody)
+	if reqErr != nil {
+		return nil, fmt.Errorf("create HTTP request: %w", reqErr)
+	}
 	labelHTTP(req)
 	q := req.URL.Query()
 	q.Set("gameId", "432")
@@ -194,18 +224,22 @@ func ResolveCurseForgeBySlug(slug, mcVersion, loader string, modKey ...string) (
 	q.Set("slug", slug)
 	q.Set("pageSize", "5")
 	if loaderType := LoaderToCF(loader); loaderType != 0 {
-		q.Set("modLoaderType", fmt.Sprintf("%d", loaderType))
+		q.Set("modLoaderType", strconv.Itoa(loaderType))
 	}
 	req.URL.RawQuery = q.Encode()
-	req.Header.Set("x-api-key", cfKey)
+	req.Header.Set("X-Api-Key", cfKey)
 
 	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
 	if err != nil {
 		return nil, fmt.Errorf("curseforge slug search failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("curseforge slug search returned %d", resp.StatusCode)
+		return nil, fmt.Errorf("%w%d", errCurseforgeSlugSearchReturned, resp.StatusCode)
 	}
 	type Resp struct {
 		Data []struct {
@@ -224,8 +258,8 @@ func ResolveCurseForgeBySlug(slug, mcVersion, loader string, modKey ...string) (
 			if err != nil {
 				return nil, err
 			}
-			return &domain.LockedSource{Type: "curseforge", ModID: m.ID, FileID: fileID, FileName: fileName}, nil
+			return &domain.LockedSource{Type: domain.SourceCurseForge, ModID: m.ID, FileID: fileID, FileName: fileName}, nil
 		}
 	}
-	return nil, fmt.Errorf("curseforge: no mod for slug %q", slug)
+	return nil, fmt.Errorf("%w%q", errCurseforgeNoModForSlug, slug)
 }

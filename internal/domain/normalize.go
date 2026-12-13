@@ -19,7 +19,7 @@ var (
 // 2. Spaces, underscores, most punctuation -> '-'
 // 3. Decorative apostrophes deleted
 // 4. Consecutive '-' collapsed
-// 5. Strip leading/trailing '-'
+// 5. Strip leading/trailing '-'.
 func NormalizeKey(name string) string {
 	s := strings.ToLower(name)
 

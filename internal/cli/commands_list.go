@@ -15,16 +15,16 @@ import (
 
 func newListCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list",
+		Use:   listCommandName,
 		Short: "List mods from packspec.json",
 		Long: `Display mods grouped by scope: [Server], [Client], [Shared].
 
 Example:
   mcmod list`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			spec, err := domain.ReadPackSpec(".")
 			if err != nil {
-				return fmt.Errorf("list: read packspec\nhint: create packspec.json or run in the project root")
+				return errListReadPackspec
 			}
 			output, err := service.ListMods(spec)
 			if err != nil {

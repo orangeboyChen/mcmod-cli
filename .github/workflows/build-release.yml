@@ -30,14 +30,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Run tests
-        run: go test ./...
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+      - name: Check formatting
+        run: bash scripts/check-format.sh
+      - name: Lint
+        run: golangci-lint run ./...
+      - name: Test and coverage
+        run: bash scripts/check-coverage.sh
       - name: Build command entrypoints
         run: go build ./cmd/mcm ./cmd/mcmod
 
   build:
     name: ${{ matrix.platform }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    needs: checks
     strategy:
       fail-fast: false
       matrix:

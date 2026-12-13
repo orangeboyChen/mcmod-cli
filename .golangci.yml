@@ -72,6 +72,34 @@ linters:
     # --- Dependency control (enforces Hard Rule #7 in AGENTS.md) ---
     - depguard        # block unapproved imports
 
+  # Test fixtures intentionally repeat protocol strings and Ginkgo uses
+  # separate package-level registration declarations. Keep these style checks
+  # on production code, where they improve maintenance.
+  exclusions:
+    rules:
+      - path: '_test\.go$'
+        linters:
+          - decorder
+          - dupl
+          - goconst
+      # Test paths and subprocesses are fixtures controlled by the suite.
+      # Permission changes exercise failure branches inside private TempDirs.
+      - path: '_test\.go$'
+        linters:
+          - gosec
+        text: 'G(204|301|302|304|306|703):'
+      # The CLI deliberately accepts operator-selected validation, lock,
+      # source jar, and artifact paths. Limit G304 to their owning files.
+      - path: 'internal/(cli/commands_validate|domain/store|service/(build_zip|build_zip_cf|mod_service))\.go$'
+        linters:
+          - gosec
+        text: 'G304:'
+      # The shared retry client accepts user-selected HTTP(S) mod URLs.
+      - path: 'internal/netutil/backoff\.go$'
+        linters:
+          - gosec
+        text: 'G704:'
+
   settings:
     # ---- revive: complete rule set tuned for this codebase ----
     revive:
@@ -156,8 +184,6 @@ linters:
           severity: warning
         - name: time-equal
           severity: warning
-        - name: add-constant
-          severity: warning
         - name: use-any
           severity: warning
         - name: unused-parameter
@@ -179,56 +205,6 @@ linters:
         - commentedOutCode   # we use real comments to disable code; not a smell here
         - ifElseChain        # readability is fine for short chains
         - nestingReduce      # let early-return be the only refactor we push
-      enabled-checks:
-        - appendAssign
-        - assignOp
-        - builtinShadow
-        - captLocal
-        - commentFormatting
-        - defaultCaseOrder
-        - docStub
-        - dupBranchBody
-        - dupCase
-        - dupImport
-        - dupSubExpr
-        - elseif
-        - emptyStringTest
-        - exitAfterDefer
-        - flagDeref
-        - flagName
-        - hexLiteral
-        - httpNoBody
-        - importShadow
-        - indexAlloc
-        - initClause
-        - methodExprCall
-        - nilValReturn
-        - octalLiteral
-        - paramTypeCombine
-        - preferFilepathJoin
-        - ptrToRefParam
-        - returnAfterHttpError
-        - singleCaseSwitch
-        - sloppyLen
-        - sprintfQuotedString
-        - sqlQuery
-        - stringConcatSimplify
-        - stringXbytes
-        - switchTrue
-        - timeExprSimplify
-        - tooManyResultsChecker
-        - truncateCmp
-        - typeAssertChain
-        - typeDefFirst
-        - typeSwitchVar
-        - typeUnparen
-        - uncheckedInlineErr
-        - unnecessaryBlock
-        - unnecessaryDefer
-        - valSwap
-        - weakCond
-        - whyNoLint
-
     # ---- staticcheck: enable the full SA / QF / ST catalogue ----
     staticcheck:
       checks:
@@ -293,8 +269,6 @@ linters:
       config:
         # G104: unhandled errors — already covered by errcheck
         G104: false
-        # G304: file path traversal — false positives on internal cache paths
-        G304: false
 
     # ---- ginkgolinter: Ginkgo/Gomega style enforcement ----
     ginkgolinter:
