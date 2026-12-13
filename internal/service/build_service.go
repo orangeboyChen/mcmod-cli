@@ -57,6 +57,9 @@ func BuildArtifactAndReturnPath(spec *domain.PackSpec, lock *domain.PackLock, mc
 		RootDir:       ".",
 	}
 	if target == domain.TargetBoth || target == "" {
+		if err := ValidateBothBuildTargets(spec, lock, mcVersion); err != nil {
+			return "", err
+		}
 		if err := buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeClient, force); err != nil {
 			return "", err
 		}
@@ -81,6 +84,9 @@ func BuildArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, 
 		return errLockIsNil
 	}
 	if target == domain.TargetBoth || target == "" {
+		if err := ValidateBothBuildTargets(spec, lock, mcVersion); err != nil {
+			return err
+		}
 		if err := buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeClient, force); err != nil {
 			return err
 		}
@@ -116,6 +122,53 @@ func ValidateBuildLock(spec *domain.PackSpec, lock *domain.PackLock, target stri
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		return fmt.Errorf("%w%s\nhint: run `mcmod lock %s %s` before building", errBuildDependencyLockIsIncompleteMissing, strings.Join(missing, ", "), lock.MinecraftVersion, lock.Loader)
+	}
+	return nil
+}
+
+// ValidateBothBuildTargets resolves and validates both target mod sets before
+// either artifact is written. Packs with only one target can use --target.
+func ValidateBothBuildTargets(spec *domain.PackSpec, lock *domain.PackLock, mcVersion string) error {
+	if spec == nil {
+		return errSpecIsNil
+	}
+	if lock == nil {
+		return errLockIsNil
+	}
+	bc := &buildContext{Spec: spec, Lock: lock, McVersion: mcVersion, Loader: lock.Loader, LoaderVersion: lock.LoaderVersion, RootDir: "."}
+	targets := []string{domain.ScopeClient, domain.ScopeServer}
+	keysByTarget := make(map[string][]string, len(targets))
+	for _, target := range targets {
+		if err := ValidateBuildLock(spec, lock, target); err != nil {
+			return fmt.Errorf("validate %s build: %w", target, err)
+		}
+		keys := bc.modsForTarget(target)
+		if len(keys) == 0 {
+			other := domain.ScopeClient
+			if target == domain.ScopeClient {
+				other = domain.ScopeServer
+			}
+			return fmt.Errorf("%w%s\nhint: use --target %s", errNoModsForTarget, target, other)
+		}
+		sort.Strings(keys)
+		keysByTarget[target] = keys
+	}
+	for _, target := range targets {
+		keys := keysByTarget[target]
+		modFiles := make(map[string]string, len(keys))
+		for _, key := range keys {
+			jarPath, err := bc.resolveModJar(key, lock.Mods[key])
+			if err != nil {
+				return fmt.Errorf("prepare %s mod %s: %w", target, key, err)
+			}
+			modFiles[key] = jarPath
+		}
+		if err := validateUniqueModJarFilenames(modFiles); err != nil {
+			return fmt.Errorf("validate %s target: %w", target, err)
+		}
+		if err := validateModFiles(bc, modFiles); err != nil {
+			return fmt.Errorf("validate %s target: %w", target, err)
+		}
 	}
 	return nil
 }
@@ -182,6 +235,9 @@ func BuildClientServerBuild(spec *domain.PackSpec, mcVersion string) error {
 		lock, err := LoadLock(mcVersion, loader)
 		if err != nil {
 			return fmt.Errorf("load lock for %s: %w", loader, err)
+		}
+		if err := ValidateBothBuildTargets(spec, lock, mcVersion); err != nil {
+			return fmt.Errorf("validate build targets for %s: %w", loader, err)
 		}
 		if err := BuildArtifact(spec, lock, mcVersion, domain.ScopeClient); err != nil {
 			return fmt.Errorf("build client %s: %w", loader, err)

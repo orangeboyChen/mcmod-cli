@@ -21,9 +21,11 @@ mcmod build 1.21.1 neoforge
 
 Builds validate every selected mod JAR for duplicate classes, unreadable files,
 and missing required loader metadata dependencies before creating output. The
-error report lists all causes together, and failed builds leave no new artifact.
+error report lists all causes together, and validation failures leave no new artifact.
 CurseForge builds may download client JARs on their first run for this check.
 The default zip build also rejects duplicate jar filenames before writing an archive.
+For the default client-and-server build, both mod sets are checked before either
+ZIP is written. A later filesystem write failure can still leave the first ZIP.
 
 The editable input is `packspec.json` at the project root. Resolved locks are
 written to `locks/dependencies/`; build artifacts are written to `releases/`.

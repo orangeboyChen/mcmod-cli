@@ -7,6 +7,8 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -15,6 +17,12 @@ import (
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
+
+type buildFailWriter struct{}
+
+func (buildFailWriter) Write(_ []byte) (int, error) {
+	return 0, io.ErrClosedPipe
+}
 
 func writeCLIJar(path string) {
 	var buf bytes.Buffer
@@ -133,6 +141,79 @@ var _ = ginkgo.Describe("build", func() {
 		})
 		_, _, err := runCLI("build", "1.21.1", "neoforge", "--build-type", "all", "--force")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+	ginkgo.It("default both rejects a client-only pack before writing a zip", func() {
+		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"],"mods":{"client-mod":{"scope":"client","source":{"type":"local","path":"client.jar"}}}}`)
+		ensureLocksDir(dir)
+		writeCLIJar(filepath.Join(dir, "client.jar"))
+		writeLockJSON(dir, &domain.PackLock{
+			Loader: "neoforge", LoaderVersion: "21.1.219", MinecraftVersion: "1.21.1",
+			Mods: map[string]domain.LockedMod{
+				"client-mod": {Name: "Client", Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: "client.jar", FileName: "client.jar"}},
+			},
+		})
+		_, stderr, err := runCLI("build", "1.21.1", "neoforge")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("no mods for target server"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("hint: use --target client"))
+		gomega.Expect(filepath.Join(dir, "releases")).NotTo(gomega.BeAnExistingFile())
+		_, _, err = runCLI("build", "1.21.1", "neoforge", "--target", "client")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+	ginkgo.It("default both rejects a missing server jar before writing the client zip", func() {
+		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"],"mods":{"client-mod":{"scope":"client","source":{"type":"local","path":"client.jar"}},"server-mod":{"scope":"server","source":{"type":"local","path":"missing-server.jar"}}}}`)
+		ensureLocksDir(dir)
+		writeCLIJar(filepath.Join(dir, "client.jar"))
+		writeLockJSON(dir, &domain.PackLock{
+			Loader: "neoforge", LoaderVersion: "21.1.219", MinecraftVersion: "1.21.1",
+			Mods: map[string]domain.LockedMod{
+				"client-mod": {Name: "Client", Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: "client.jar", FileName: "client.jar"}},
+				"server-mod": {Name: "Server", Scope: domain.ScopeServer, Source: domain.LockedSource{Type: "local", Path: "missing-server.jar", FileName: "missing-server.jar"}},
+			},
+		})
+		_, stderr, err := runCLI("build", "1.21.1", "neoforge")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("prepare server mod"))
+		gomega.Expect(filepath.Join(dir, "releases")).NotTo(gomega.BeAnExistingFile())
+	})
+	ginkgo.It("returns a write error when build-type diagnostics cannot be printed", func() {
+		cmd := NewApp()
+		cmd.SetErr(buildFailWriter{})
+		cmd.SetArgs([]string{"build", "--build-type", "bogus"})
+		err := cmd.Execute()
+		gomega.Expect(errors.Is(err, io.ErrClosedPipe)).To(gomega.BeTrue())
+	})
+	ginkgo.It("fails when the missing-lock hint cannot be printed", func() {
+		chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"]}`)
+		cmd := NewApp()
+		cmd.SetErr(buildFailWriter{})
+		cmd.SetArgs([]string{"build", "1.21.1", "neoforge"})
+		gomega.Expect(cmd.Execute()).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("fails when a both-target preflight error cannot be printed", func() {
+		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"],"mods":{}}`)
+		ensureLocksDir(dir)
+		writeLockJSON(dir, &domain.PackLock{Loader: "neoforge", LoaderVersion: "21.1.219", MinecraftVersion: "1.21.1", Mods: map[string]domain.LockedMod{}})
+		cmd := NewApp()
+		cmd.SetErr(buildFailWriter{})
+		cmd.SetArgs([]string{"build", "1.21.1", "neoforge"})
+		gomega.Expect(cmd.Execute()).To(gomega.HaveOccurred())
+		gomega.Expect(filepath.Join(dir, "releases")).NotTo(gomega.BeAnExistingFile())
+	})
+	ginkgo.It("fails when artifact output cannot be printed", func() {
+		dir := chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge:21.1.219"],"mods":{"client-mod":{"scope":"client","source":{"type":"local","path":"client.jar"}}}}`)
+		ensureLocksDir(dir)
+		writeCLIJar(filepath.Join(dir, "client.jar"))
+		writeLockJSON(dir, &domain.PackLock{
+			Loader: "neoforge", LoaderVersion: "21.1.219", MinecraftVersion: "1.21.1",
+			Mods: map[string]domain.LockedMod{
+				"client-mod": {Name: "Client", Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: "client.jar", FileName: "client.jar"}},
+			},
+		})
+		cmd := NewApp()
+		cmd.SetOut(buildFailWriter{})
+		cmd.SetArgs([]string{"build", "1.21.1", "neoforge", "--target", "client"})
+		gomega.Expect(cmd.Execute()).To(gomega.HaveOccurred())
 	})
 	ginkgo.It("build with invalid --build-type errors", func() {
 		chdirTemp(`{"packName":"b","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge"]}`)

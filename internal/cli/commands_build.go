@@ -6,7 +6,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -26,7 +25,7 @@ func newBuildCmd() *cobra.Command {
 Examples:
   mcmod build              # Build latest for all loaders
   mcmod build 1.21.1 neoforge --target both`,
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			// --build-type accepts "all" (default) and "cf".
 			//   all → produce the default mcmod client/server zip(s).
 			//   cf  → produce a single CurseForge-compatible modpack zip
@@ -36,9 +35,8 @@ Examples:
 			//         modId/fileId are reported on stderr and skipped.
 			// A "github" (Modrinth .mrpack) value is reserved by the docs
 			// but not yet accepted here.
-			if buildType != "" && buildType != "all" && buildType != "cf" {
-				fmt.Fprintf(os.Stderr, "error: build: invalid --build-type %q (must be \"all\" or \"cf\")\n", buildType)
-				return fmt.Errorf("%w%q", errBuildInvalidBuildType, buildType)
+			if err := validateBuildType(cmd, buildType); err != nil {
+				return err
 			}
 			mcVersion := minecraftVersion
 			l := loader
@@ -58,7 +56,7 @@ Examples:
 			loaders := buildLoaderNames(spec, l)
 			failed := false
 			for _, ld := range loaders {
-				if !buildForLoader(spec, mcVersion, ld, target, buildType, force) {
+				if !buildForLoader(cmd, spec, mcVersion, ld, target, buildType, force) {
 					failed = true
 				}
 			}
@@ -77,6 +75,16 @@ Examples:
 	return cmd
 }
 
+func validateBuildType(cmd *cobra.Command, buildType string) error {
+	if buildType == "" || buildType == "all" || buildType == "cf" {
+		return nil
+	}
+	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build: invalid --build-type %q (must be \"all\" or \"cf\")\n", buildType); err != nil {
+		return fmt.Errorf("build: write type error: %w", err)
+	}
+	return fmt.Errorf("%w%q", errBuildInvalidBuildType, buildType)
+}
+
 func buildLoaderNames(spec *domain.PackSpec, loader string) []string {
 	if loader != "" {
 		return []string{loader}
@@ -89,52 +97,68 @@ func buildLoaderNames(spec *domain.PackSpec, loader string) []string {
 	return loaders
 }
 
-func buildForLoader(spec *domain.PackSpec, mcVersion, loader, target, buildType string, force bool) bool {
+func buildForLoader(cmd *cobra.Command, spec *domain.PackSpec, mcVersion, loader, target, buildType string, force bool) bool {
 	lock, err := service.LoadLock(mcVersion, loader)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: build: dependency lock not found for %s: locks/dependencies/%s-%s.json\nhint: run mcmod lock %s %s\n", loader, mcVersion, loader, mcVersion, loader)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build: dependency lock not found for %s: locks/dependencies/%s-%s.json\nhint: run mcmod lock %s %s\n", loader, mcVersion, loader, mcVersion, loader); err != nil {
+			return false
+		}
 		return false
 	}
 	if target == "" {
 		target = domain.TargetBoth
 	}
 	if target != domain.ScopeClient && target != domain.ScopeServer && target != domain.TargetBoth {
-		fmt.Fprintf(os.Stderr, "error: build: invalid target %q (must be client, server, or both)\n", target)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build: invalid target %q (must be client, server, or both)\n", target); err != nil {
+			return false
+		}
 		return false
 	}
 	if buildType == "cf" {
-		if !buildCurseForgeArtifact(spec, lock, mcVersion, loader, force) {
+		if !buildCurseForgeArtifact(cmd, spec, lock, mcVersion, loader, force) {
 			return false
 		}
-	} else if !buildAllArtifacts(spec, lock, mcVersion, loader, target, force) {
+	} else if !buildAllArtifacts(cmd, spec, lock, mcVersion, loader, target, force) {
 		return false
 	}
-	fmt.Printf("built %s %s\n", mcVersion, loader)
-	return true
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "built %s %s\n", mcVersion, loader)
+	return err == nil
 }
 
-func buildCurseForgeArtifact(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, loader string, force bool) bool {
+func buildCurseForgeArtifact(cmd *cobra.Command, spec *domain.PackSpec, lock *domain.PackLock, mcVersion, loader string, force bool) bool {
 	out, err := service.BuildArtifactCF(spec, lock, mcVersion, force)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: build %s %s cf: %v\n", mcVersion, loader, err)
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build %s %s cf: %v\n", mcVersion, loader, err); err != nil {
+			return false
+		}
 		return false
 	}
-	fmt.Printf("artifact cf: %s\n", out)
-	return true
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "artifact cf: %s\n", out)
+	return err == nil
 }
 
-func buildAllArtifacts(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, loader, target string, force bool) bool {
+func buildAllArtifacts(cmd *cobra.Command, spec *domain.PackSpec, lock *domain.PackLock, mcVersion, loader, target string, force bool) bool {
 	targets := []string{target}
 	if target == domain.TargetBoth {
+		if err := service.ValidateBothBuildTargets(spec, lock, mcVersion); err != nil {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build %s %s: %v\n", mcVersion, loader, err); err != nil {
+				return false
+			}
+			return false
+		}
 		targets = []string{domain.ScopeClient, domain.ScopeServer}
 	}
 	for _, artifactTarget := range targets {
 		out, err := service.BuildArtifactAndReturnPath(spec, lock, mcVersion, artifactTarget, force)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: build %s %s %s: %v\n", mcVersion, loader, artifactTarget, err)
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "error: build %s %s %s: %v\n", mcVersion, loader, artifactTarget, err); err != nil {
+				return false
+			}
 			return false
 		}
-		fmt.Printf("artifact %s: %s\n", artifactTarget, out)
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "artifact %s: %s\n", artifactTarget, out); err != nil {
+			return false
+		}
 	}
 	return true
 }

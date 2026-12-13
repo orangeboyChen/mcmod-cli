@@ -48,6 +48,13 @@ error: build 1.21.1 neoforge client: build: duplicate mod jar filename "mod.jar"
 hint: use distinct jar filenames
 ```
 
+The default `--target both` checks that both targets contain mods, resolves
+their JARs, and validates both mod sets before writing either ZIP. For a pack
+with only client mods, `mcmod build 1.21.1 neoforge` exits with
+`no mods for target server` and `hint: use --target client`; no ZIP is written.
+Use `--target client` to build that pack. A missing server JAR or duplicate
+server JAR filename also fails before the client ZIP is written.
+
 The root command also accepts `-v` and `--version`; both flags print the same
 hard-coded release version as `mcmod version`.
 

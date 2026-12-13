@@ -6,6 +6,13 @@ files, validates jars, and packages client/server artifacts. `--build-type
 all` produces mcmod zips; `--build-type cf` produces a manifest-only
 CurseForge zip. An incomplete lock fails before artifact output.
 
+The default `mcmod build 1.21.1 neoforge` requests both targets. Before
+writing either ZIP, it checks that each target has mods, resolves the selected
+JARs, rejects duplicate JAR filenames, and validates both mod sets. A
+client-only pack should use `mcmod build 1.21.1 neoforge --target client`;
+otherwise the command reports `no mods for target server` and leaves no
+client ZIP. A later filesystem write failure can still leave the first ZIP.
+
 For `--build-type all`, each selected jar must have a distinct filename
 because jars are stored directly under `mods/` in the zip. Run
 `mcmod build 1.21.1 neoforge --target client`; if two source paths end in

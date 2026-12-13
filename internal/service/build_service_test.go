@@ -582,6 +582,91 @@ var (
 		})
 	})
 
+	_ = ginkgo.Describe("ValidateBothBuildTargets", func() {
+		ginkgo.It("suggests the available target for a client-only pack", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			clientJar := filepath.Join(dir, "client.jar")
+			spec := &domain.PackSpec{Mods: map[string]domain.ModSpec{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.ModSource{Type: "local", Path: clientJar}},
+			}}
+			lock := &domain.PackLock{Loader: "neoforge", Mods: map[string]domain.LockedMod{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: clientJar, FileName: "client.jar"}},
+			}}
+			err := ValidateBothBuildTargets(spec, lock, "1.21.1")
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("no mods for target server"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("hint: use --target client"))
+		})
+
+		ginkgo.It("rejects a missing server jar before building either target", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			clientJar := filepath.Join(dir, "client.jar")
+			serverJar := filepath.Join(dir, "missing-server.jar")
+			writeValidTestJar(clientJar)
+			spec := &domain.PackSpec{Mods: map[string]domain.ModSpec{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.ModSource{Type: "local", Path: clientJar}},
+				"server-mod": {Scope: domain.ScopeServer, Source: domain.ModSource{Type: "local", Path: serverJar}},
+			}}
+			lock := &domain.PackLock{Loader: "neoforge", Mods: map[string]domain.LockedMod{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: clientJar, FileName: "client.jar"}},
+				"server-mod": {Scope: domain.ScopeServer, Source: domain.LockedSource{Type: "local", Path: serverJar, FileName: "missing-server.jar"}},
+			}}
+			err := ValidateBothBuildTargets(spec, lock, "1.21.1")
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("prepare server mod"))
+		})
+
+		ginkgo.It("rejects duplicate server jar filenames before the client artifact", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			clientJar := filepath.Join(dir, "client.jar")
+			writeValidTestJar(clientJar)
+			mods := map[string]domain.LockedMod{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: clientJar, FileName: "client.jar"}},
+			}
+			specMods := map[string]domain.ModSpec{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.ModSource{Type: "local", Path: clientJar}},
+			}
+			for _, key := range []string{"server-a", "server-b"} {
+				modDir := filepath.Join(dir, key)
+				gomega.Expect(os.MkdirAll(modDir, 0o750)).To(gomega.Succeed())
+				jar := filepath.Join(modDir, "same.jar")
+				writeValidTestJar(jar)
+				mods[key] = domain.LockedMod{Scope: domain.ScopeServer, Source: domain.LockedSource{Type: "local", Path: jar, FileName: "same.jar"}}
+				specMods[key] = domain.ModSpec{Scope: domain.ScopeServer, Source: domain.ModSource{Type: "local", Path: jar}}
+			}
+			err := ValidateBothBuildTargets(&domain.PackSpec{Mods: specMods}, &domain.PackLock{Loader: "neoforge", Mods: mods}, "1.21.1")
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("duplicate mod jar filename"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("server-a"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("server-b"))
+		})
+
+		ginkgo.It("rejects an unreadable server jar before the client artifact", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			clientJar := filepath.Join(dir, "client.jar")
+			serverJar := filepath.Join(dir, "broken.jar")
+			writeValidTestJar(clientJar)
+			gomega.Expect(os.WriteFile(serverJar, []byte("not a zip"), 0o600)).To(gomega.Succeed())
+			spec := &domain.PackSpec{Mods: map[string]domain.ModSpec{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.ModSource{Type: "local", Path: clientJar}},
+				"server-mod": {Scope: domain.ScopeServer, Source: domain.ModSource{Type: "local", Path: serverJar}},
+			}}
+			lock := &domain.PackLock{Loader: "neoforge", Mods: map[string]domain.LockedMod{
+				"client-mod": {Scope: domain.ScopeClient, Source: domain.LockedSource{Type: "local", Path: clientJar, FileName: "client.jar"}},
+				"server-mod": {Scope: domain.ScopeServer, Source: domain.LockedSource{Type: "local", Path: serverJar, FileName: "broken.jar"}},
+			}}
+			err := ValidateBothBuildTargets(spec, lock, "1.21.1")
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("validate server target"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("unreadable jars"))
+		})
+
+		ginkgo.It("rejects nil spec or lock", func() {
+			gomega.Expect(ValidateBothBuildTargets(nil, &domain.PackLock{}, "1.21.1")).To(gomega.MatchError(errSpecIsNil))
+			gomega.Expect(ValidateBothBuildTargets(&domain.PackSpec{}, nil, "1.21.1")).To(gomega.MatchError(errLockIsNil))
+		})
+	})
+
 	_ = ginkgo.Describe("BuildArtifactWith incomplete mod resolution", func() {
 		ginkgo.It("rejects a lock that does not cover every spec mod", func() {
 			spec := &domain.PackSpec{Mods: map[string]domain.ModSpec{
