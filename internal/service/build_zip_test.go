@@ -222,6 +222,27 @@ var (
 	})
 
 	_ = ginkgo.Describe("buildZipWith with multiple mods in non-sorted order", func() {
+		ginkgo.It("rejects duplicate jar filenames before writing a zip", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			modFiles := make(map[string]string)
+			for _, key := range []string{"alpha", "beta"} {
+				modDir := filepath.Join(dir, key)
+				gomega.Expect(os.MkdirAll(modDir, 0o750)).To(gomega.Succeed())
+				jarPath := filepath.Join(modDir, "same.jar")
+				writeValidTestJar(jarPath)
+				modFiles[key] = jarPath
+			}
+
+			bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
+			out := filepath.Join(dir, "out.zip")
+			err := bc.buildZipWith("client", out, modFiles, false)
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("duplicate mod jar filename"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("alpha"))
+			gomega.Expect(err.Error()).To(gomega.ContainSubstring("beta"))
+			gomega.Expect(out).NotTo(gomega.BeAnExistingFile())
+		})
+
 		ginkgo.It("writes a zip with mods/ in deterministic order", func() {
 			dir := ginkgo.GinkgoT().TempDir()
 			wd, getwdErr221 := os.Getwd()
