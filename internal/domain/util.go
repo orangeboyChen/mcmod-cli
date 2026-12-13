@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func splitLoaderSpec(s string) (name, version string) {
 
 // LoaderEntries returns parsed loader entries from packspec.json.
 func LoaderEntries(spec PackSpec) []LoaderEntry {
-	var entries []LoaderEntry
+	entries := make([]LoaderEntry, 0, len(spec.LoaderName))
 	for _, ln := range spec.LoaderName {
 		name, version := ParseLoaderName(ln)
 		entries = append(entries, LoaderEntry{Name: name, Version: version})
@@ -104,7 +105,7 @@ func ArtifactBaseName(spec PackSpec, mcVersion, loader, loaderVersion, target st
 }
 
 // BaseName builds artifact base name using primary loader info.
-func BaseName(spec PackSpec, mcVersion, packVersion, target string) string {
+func BaseName(spec PackSpec, mcVersion, _, target string) string {
 	loader := PrimaryLoaderName(spec)
 	version := PrimaryLoaderVersion(spec)
 	return ArtifactBaseName(spec, mcVersion, loader, version, target)
@@ -134,7 +135,7 @@ func modScope(mod ModSpec) string {
 
 // ModsForScope returns mods matching a scope from PackSpec.Mods.
 func ModsForScope(spec PackSpec, scope string) []ModSpec {
-	var result []ModSpec
+	result := make([]ModSpec, 0, len(spec.Mods))
 	for _, mod := range spec.Mods {
 		actualScope := mod.Scope
 		if actualScope == "" {
@@ -149,7 +150,7 @@ func ModsForScope(spec PackSpec, scope string) []ModSpec {
 
 // Mods returns all mods from the unified map.
 func Mods(spec PackSpec) []ModSpec {
-	var result []ModSpec
+	result := make([]ModSpec, 0, len(spec.Mods))
 	for _, mod := range spec.Mods {
 		result = append(result, mod)
 	}
@@ -285,7 +286,7 @@ func AllEntries(spec PackSpec) []EntrySpec {
 }
 
 // AllModsForVariant returns all mods for a variant.
-func AllModsForVariant(spec PackSpec, variantKey string) []ModSpec {
+func AllModsForVariant(spec PackSpec, _ string) []ModSpec {
 	var all []ModSpec
 	// Include main mods
 	for _, m := range spec.Mods {
@@ -317,7 +318,7 @@ func AllModsForVariant(spec PackSpec, variantKey string) []ModSpec {
 }
 
 // AllEntriesForVariant returns all entries for a variant.
-func AllEntriesForVariant(spec PackSpec, variantKey string) []EntrySpec {
+func AllEntriesForVariant(spec PackSpec, _ string) []EntrySpec {
 	var result []EntrySpec
 	if spec.entriesByMod == nil {
 		return result
@@ -330,11 +331,11 @@ func AllEntriesForVariant(spec PackSpec, variantKey string) []EntrySpec {
 }
 
 // FileNameForURL extracts filename from URL or returns fallback.
-func FileNameForURL(url, fallback string) string {
-	if url == "" {
+func FileNameForURL(rawURL, fallback string) string {
+	if rawURL == "" {
 		return fallback
 	}
-	basename := filepath.Base(url)
+	basename := filepath.Base(rawURL)
 	// Strip query string
 	if idx := strings.Index(basename, "?"); idx >= 0 {
 		basename = basename[:idx]
@@ -414,9 +415,8 @@ func setModsForScopeInMap(mods map[string]ModSpec, scope string, newMods []ModSp
 		if key == "" {
 			key = m.Name
 		}
-		mod := m
-		mod.Scope = scope
-		mods[key] = mod
+		m.Scope = scope
+		mods[key] = m
 	}
 }
 
@@ -454,7 +454,7 @@ func DefaultCurseForgeURL(fileID int, fileName string) string {
 //	{modVersion}   the mod's resolved version, e.g. 1.3.0
 //	{mcVersion}    the lock's minecraft version, e.g. 1.21.1
 func ExpandURLPattern(pattern string, modID, fileID int, fileName, version, mcVersion string) string {
-	idStr := fmt.Sprintf("%d", fileID)
+	idStr := strconv.Itoa(fileID)
 	var fileID4 string
 	if len(idStr) >= 4 {
 		// ForgeCDN path layout is "<first4>/<rest>" where the rest is the
@@ -470,7 +470,7 @@ func ExpandURLPattern(pattern string, modID, fileID int, fileName, version, mcVe
 		fileID4 = idStr
 	}
 	out := pattern
-	out = strings.ReplaceAll(out, "{modId}", fmt.Sprintf("%d", modID))
+	out = strings.ReplaceAll(out, "{modId}", strconv.Itoa(modID))
 	out = strings.ReplaceAll(out, "{fileId}", idStr)
 	out = strings.ReplaceAll(out, "{fileId4}", fileID4)
 	out = strings.ReplaceAll(out, "{fileName}", fileName)

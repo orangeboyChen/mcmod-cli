@@ -58,7 +58,7 @@ existing `docs/NNN-*.md` file.
 5. Do not ignore or delete `locks/`; lock files are stable project outputs.
 6. Do not commit `.mcmod/`, `releases/`, `dist/`, archives, coverage files, local binaries, or `.env`.
 7. Do not introduce new top-level dependencies without explicit maintainer approval. Re-evaluate `go.mod`/`go.sum` after `go mod tidy` and revert unrelated changes.
-8. Do not add `//nolint:`, `//nolintlint:`, file-level `//go:build` workarounds, or `.golangci.yml` exclusions to silence a finding. **Fix the root cause.**
+8. Do not add `//nolint:`, `//nolintlint:`, or file-level `//go:build` workarounds. The documented path, download, and test-fixture exceptions in `.golangci.yml` are allowed; other production findings must be fixed in code. Explain any change to these exceptions in the PR.
 9. Do not use `panic` for control flow. Do not use `fmt.Println` for user-facing output in `internal/cli/...`. Use the helpers in `internal/cli` and write errors to `cmd.ErrOrStderr()`.
 10. Do not introduce `init()` with side effects outside `internal/testutil`.
 11. Do not use the `os` package's `Getenv` directly for `CURSEFORGE_API_KEY`; use `internal/config`.
@@ -351,13 +351,13 @@ go tool cover -func=coverage.out
 go build ./cmd/mcmod
 ```
 
-`golangci-lint fmt --check ./...` (i.e. "no fixes needed") and
+`bash scripts/check-format.sh` (i.e. "no fixes needed") and
 `golangci-lint run ./...` (i.e. "0 issues") must both pass. If a finding
 is reported, fix the code (check the error, use a `defer` cleanup,
 remove dead code, simplify the expression, replace a literal with a
 named constant, add a test) rather than suppressing the linter. If you
 believe a specific finding is a true false positive, discuss it in the
-PR rather than adding an inline or config exclusion.
+PR rather than adding an inline exclusion. The documented path, download, and test-fixture exceptions are the only permitted config exclusions.
 
 `golangci-lint run ./...` must finish with **0 issues**. A non-zero exit
 code or any reported issue blocks the commit. Fix the code (check the
@@ -378,9 +378,11 @@ of truth for lint enforcement. The configuration lives in
 
 The target is **0 warnings and 0 errors** from
 `golangci-lint run ./...`. Any new code or change to existing code must
-keep the project at zero issues. Do not add exclusions, `//nolint:`
-directives, or per-line suppressions to make a finding disappear; fix
-the underlying problem instead.
+keep the project at zero issues. Do not add `//nolint:` directives or
+per-line suppressions. Fix other production findings in code. The documented
+exceptions in `.golangci.yml` cover operator-selected local paths, the
+intentional HTTP(S) download boundary, repeated fixture literals, Ginkgo
+declaration order, duplicate setup, and temporary test paths and subprocesses.
 
 ### Tier: "standard+ + style + security + complexity"
 
@@ -404,6 +406,15 @@ In addition, the **`formatters`** block (v2-only concept) runs:
 - `gofmt`
 - `goimports` — with `local-prefixes: github.com/orangeboyChen/mcmod-cli`
   so the import grouping matches **Coding Style / Imports**.
+
+The `revive` `add-constant` rule is disabled because `goconst` already
+checks repeated production literals and ordinary `0`/`1` values are not
+magic numbers. The exceptions are documented in `.golangci.yml`; do not
+broaden them without a specific PR rationale. Test-only gosec exceptions
+cover fixture paths, permissions, and controlled subprocesses. Production
+`G304` exceptions are limited to files implementing operator-selected
+paths. `G704` is excluded only at the shared retry transport because
+direct HTTP(S) mod URLs are a supported source. Other security checks remain enabled.
 
 #### Style consistency guarantees
 
@@ -460,7 +471,7 @@ golangci-lint fmt ./...         # auto-fix formatting (gofmt + goimports)
 ```
 
 CI and release workflows must run `golangci-lint run ./...` and
-`golangci-lint fmt --check ./...` before publishing or merging.
+`bash scripts/check-format.sh` before publishing or merging.
 
 ### Adding a new linter
 

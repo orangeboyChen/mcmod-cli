@@ -2,6 +2,7 @@
 // Created: 2026-06-20
 // Description: Cobra CLI app entry and root command definition.
 
+// Package cli implements the mcmod command-line interface.
 package cli
 
 import (
@@ -13,6 +14,14 @@ import (
 
 	"github.com/orangeboyChen/mcmod-cli/internal/config"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
+)
+
+const (
+	defaultMCVersion   = "1.21.1"
+	defaultLoaderName  = "neoforge"
+	listCommandName    = "list"
+	versionCommandName = "version"
+	cfKeyArgument      = "cf-key"
 )
 
 // NewApp creates a new mcmod CLI application.
@@ -37,7 +46,11 @@ func NewApp() *cobra.Command {
 	// advertise it twice). The spec 7.7 help template also prints
 	// "Global options: -h, --help" so the user still sees it once.
 	root.PersistentFlags().BoolP("help", "h", false, "Show help for any command")
-	_ = root.PersistentFlags().MarkHidden("help")
+	if err := root.PersistentFlags().MarkHidden("help"); err != nil {
+		root.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
+			return fmt.Errorf("hide help flag: %w", err)
+		}
+	}
 	// Install the spec 7.7 help template on every command. Cobra's
 	// default --help implementation prints Long first, then the rendered
 	// UsageTemplate; by setting both the HelpTemplate (used when the
@@ -118,7 +131,9 @@ Simply type mcmod help [path to command] for full details.`,
 					root.SetOut(origOut)
 					root.SetErr(origOut)
 				}()
-				root.UsageFunc()(root)
+				if err := root.UsageFunc()(root); err != nil {
+					return fmt.Errorf("render help: %w", err)
+				}
 				return nil
 			}
 			topic := args[0]
@@ -127,9 +142,10 @@ Simply type mcmod help [path to command] for full details.`,
 				// Unknown topic: print the banner and the full command
 				// tree to stderr so the operator sees them as a
 				// diagnostic per spec 7.8.
-				fmt.Fprintf(cmd.ErrOrStderr(), "Unknown help topic %q\nRun \"mcmod help\" for available commands.\n\n", topic)
-				renderUsageToStderr(root)
-				return nil
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Unknown help topic %q\nRun \"mcmod help\" for available commands.\n\n", topic); err != nil {
+					return fmt.Errorf("write unknown help topic: %w", err)
+				}
+				return renderUsageToStderr(root)
 			}
 			// Forward the help request to the matching subcommand. Pass
 			// remaining args so `mcmod help lock release set` can drill
@@ -144,7 +160,7 @@ Simply type mcmod help [path to command] for full details.`,
 // the command's output writer to stderr for the duration of the call.
 // The original writer is restored before returning so subsequent usage
 // output goes back to the default destination.
-func renderUsageToStderr(cmd *cobra.Command) {
+func renderUsageToStderr(cmd *cobra.Command) error {
 	origOut := cmd.OutOrStderr()
 	cmd.SetOut(os.Stderr)
 	cmd.SetErr(os.Stderr)
@@ -152,7 +168,10 @@ func renderUsageToStderr(cmd *cobra.Command) {
 		cmd.SetOut(origOut)
 		cmd.SetErr(origOut)
 	}()
-	cmd.UsageFunc()(cmd)
+	if err := cmd.UsageFunc()(cmd); err != nil {
+		return fmt.Errorf("render usage: %w", err)
+	}
+	return nil
 }
 
 // Run executes the CLI with given args.

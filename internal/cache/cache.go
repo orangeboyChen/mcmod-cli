@@ -2,6 +2,7 @@
 // Created: 2026-12-09
 // Description: Cache management for downloaded files.
 
+// Package cache manages downloaded jar files and resolved ID data.
 package cache
 
 import (
@@ -50,39 +51,62 @@ func ResolvedIDPath(mcVersion, loader string) string {
 }
 
 // CheckCurseForge checks if a CurseForge file is cached and valid.
-func CheckCurseForge(modID, fileID, fileName string) (bool, int64, error) {
+func CheckCurseForge(modID, fileID, fileName string) (exists bool, size int64, err error) {
 	path := CurseForgePath(modID, fileID, fileName)
 	info, err := os.Stat(path)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("stat curseforge cache: %w", err)
 	}
 	return true, info.Size(), nil
 }
 
 // CheckGitHubRelease checks if a GitHub release asset is cached and valid.
-func CheckGitHubRelease(owner, repo, tag, assetName string) (bool, int64, error) {
+func CheckGitHubRelease(owner, repo, tag, assetName string) (exists bool, size int64, err error) {
 	path := GitHubReleasePath(owner, repo, tag, assetName)
 	info, err := os.Stat(path)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("stat github release cache: %w", err)
 	}
 	return true, info.Size(), nil
 }
 
 // ComputeSHA256 computes SHA256 hex digest of a file.
-func ComputeSHA256(path string) (string, error) {
-	data, err := os.ReadFile(path)
+func ComputeSHA256(path string) (digest string, retErr error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("open hash directory: %w", err)
 	}
-	hash := sha256.Sum256(data)
-	return fmt.Sprintf("%x", hash), nil
+	defer func() {
+		if err := root.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close hash directory: %w", err))
+		}
+	}()
+	file, err := root.Open(filepath.Base(path))
+	if err != nil {
+		return "", fmt.Errorf("open hash file: %w", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close hash file: %w", err))
+		}
+	}()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", fmt.Errorf("hash file: %w", err)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // AtomicMove moves a temp file to the final cache path atomically.
 func AtomicMove(src, dst string) error {
 	dstDir := filepath.Dir(dst)
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
+	if err := os.MkdirAll(dstDir, 0o750); err != nil {
 		return err
 	}
 	return os.Rename(src, dst)
@@ -135,5 +159,5 @@ func StoreDownload(path string, body io.Reader) (digest string, retErr error) {
 
 // EnsureCacheDir creates the .mcmod/cache directory.
 func EnsureCacheDir() error {
-	return os.MkdirAll(CacheDir, 0755)
+	return os.MkdirAll(CacheDir, 0o750)
 }

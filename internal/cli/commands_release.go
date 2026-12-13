@@ -15,93 +15,102 @@ import (
 	"github.com/orangeboyChen/mcmod-cli/internal/service"
 )
 
+type releaseSetOptions struct {
+	version, releaseType, repo, tag, name, body string
+	artifactClient, artifactServer              string
+	draft, prerelease                           bool
+}
+
 func newReleaseSetCmd() *cobra.Command {
-	var version, releaseType, repo, tag, name, body, artifactClient, artifactServer string
-	var draft, prerelease bool
+	var opts releaseSetOptions
 	cmd := &cobra.Command{
 		Use:   "set [<minecraftVersion>] [<loader>] --version <packVersion> --type github-release --repo <owner/repo> --tag <tag>",
 		Short: "Set a release record in the release index",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			mcVersion := "1.21.1"
-			loader := ""
-			if spec, err := domain.ReadPackSpec("."); err == nil {
-				if v := domain.DefaultMCVersion(*spec); v != "" {
-					mcVersion = v
-				}
-			}
-			if len(args) > 0 {
-				mcVersion = args[0]
-			}
-			if len(args) > 1 {
-				loader = args[1]
-			}
-			if version == "" {
-				return fmt.Errorf("release set: --version is required\nhint: provide --version <packVersion>")
-			}
-			if repo == "" {
-				return fmt.Errorf("release set: --repo is required\nhint: provide --repo <owner/repo>")
-			}
-			if tag == "" {
-				return fmt.Errorf("release set: --tag is required\nhint: provide --tag <git-tag>")
-			}
-			gh := &domain.ReleaseGitHub{Repo: repo, Tag: tag, Name: name, Body: body, Draft: draft, Pre: prerelease}
-			index, err := service.CreateReleaseRecord(mcVersion, version, releaseType, gh)
-			if err != nil {
-				return fmt.Errorf("release set: %w", err)
-			}
-			// Per spec 7.4.10, omitting the <loader> positional means we
-			// record the artifact for every loader declared in the spec.
-			// When the user does pass a loader we restrict to that one.
-			loaders := []string{loader}
-			if loader == "" {
-				if spec, specErr := domain.ReadPackSpec("."); specErr == nil {
-					loaders = domain.DefaultLoaders(*spec)
-				}
-				if len(loaders) == 0 {
-					loaders = []string{"neoforge"}
-				}
-			}
-			rec := index.EnsureRelease(version, releaseType)
-			if gh != nil {
-				rec.GitHub = *gh
-			}
-			for _, ld := range loaders {
-				set := rec.Artifact[ld]
-				if artifactClient != "" {
-					set.Client = artifactClient
-				}
-				if artifactServer != "" {
-					set.Server = artifactServer
-				}
-				rec.Artifact[ld] = set
-			}
-			if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
-				return fmt.Errorf("release set: %w", err)
-			}
-			fmt.Printf("locked release %s %s %s -> locks/releases/%s.json\n", mcVersion, version, releaseType, mcVersion)
-			return nil
+		RunE: func(_ *cobra.Command, args []string) error {
+			return runReleaseSet(args, opts)
 		},
 	}
-	cmd.Flags().StringVar(&version, "version", "", "Release version (required)")
-	cmd.Flags().StringVar(&releaseType, "type", "github-release", "Release type")
-	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repo (required)")
-	cmd.Flags().StringVar(&tag, "tag", "", "Git tag (required)")
-	cmd.Flags().StringVar(&name, "name", "", "Release display name")
-	cmd.Flags().StringVar(&body, "body", "", "Release body")
-	cmd.Flags().StringVar(&artifactClient, "artifact-client", "", "Client artifact path")
-	cmd.Flags().StringVar(&artifactServer, "artifact-server", "", "Server artifact path")
-	cmd.Flags().BoolVar(&draft, "draft", false, "Mark as draft")
-	cmd.Flags().BoolVar(&prerelease, "prerelease", false, "Mark as prerelease")
-
+	cmd.Flags().StringVar(&opts.version, versionCommandName, "", "Release version (required)")
+	cmd.Flags().StringVar(&opts.releaseType, "type", domain.SourceGitHubRelease, "Release type")
+	cmd.Flags().StringVar(&opts.repo, "repo", "", "GitHub repo (required)")
+	cmd.Flags().StringVar(&opts.tag, "tag", "", "Git tag (required)")
+	cmd.Flags().StringVar(&opts.name, "name", "", "Release display name")
+	cmd.Flags().StringVar(&opts.body, "body", "", "Release body")
+	cmd.Flags().StringVar(&opts.artifactClient, "artifact-client", "", "Client artifact path")
+	cmd.Flags().StringVar(&opts.artifactServer, "artifact-server", "", "Server artifact path")
+	cmd.Flags().BoolVar(&opts.draft, "draft", false, "Mark as draft")
+	cmd.Flags().BoolVar(&opts.prerelease, "prerelease", false, "Mark as prerelease")
 	return cmd
+}
+
+func runReleaseSet(args []string, opts releaseSetOptions) error {
+	mcVersion := defaultMCVersion
+	if spec, err := domain.ReadPackSpec("."); err == nil {
+		if version := domain.DefaultMCVersion(*spec); version != "" {
+			mcVersion = version
+		}
+	}
+	loader := ""
+	if len(args) > 0 {
+		mcVersion = args[0]
+	}
+	if len(args) > 1 {
+		loader = args[1]
+	}
+	if opts.version == "" {
+		return errReleaseSetVersionIsRequired
+	}
+	if opts.repo == "" {
+		return errReleaseSetRepoIsRequired
+	}
+	if opts.tag == "" {
+		return errReleaseSetTagIsRequired
+	}
+	github := &domain.ReleaseGitHub{
+		Repo: opts.repo, Tag: opts.tag, Name: opts.name, Body: opts.body,
+		Draft: opts.draft, Pre: opts.prerelease,
+	}
+	index, err := service.CreateReleaseRecord(mcVersion, opts.version, opts.releaseType, github)
+	if err != nil {
+		return fmt.Errorf("release set: %w", err)
+	}
+	record := index.EnsureRelease(opts.version, opts.releaseType)
+	record.GitHub = *github
+	for _, name := range releaseSetLoaders(loader) {
+		artifact := record.Artifact[name]
+		if opts.artifactClient != "" {
+			artifact.Client = opts.artifactClient
+		}
+		if opts.artifactServer != "" {
+			artifact.Server = opts.artifactServer
+		}
+		record.Artifact[name] = artifact
+	}
+	if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
+		return fmt.Errorf("release set: %w", err)
+	}
+	fmt.Printf("locked release %s %s %s -> locks/releases/%s.json\n", mcVersion, opts.version, opts.releaseType, mcVersion)
+	return nil
+}
+
+func releaseSetLoaders(loader string) []string {
+	if loader != "" {
+		return []string{loader}
+	}
+	if spec, err := domain.ReadPackSpec("."); err == nil {
+		if loaders := domain.DefaultLoaders(*spec); len(loaders) > 0 {
+			return loaders
+		}
+	}
+	return []string{defaultLoaderName}
 }
 
 func newReleaseListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list [<minecraftVersion>]",
 		Short: "List releases",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			mcVersion := "1.21.1"
+		RunE: func(_ *cobra.Command, args []string) error {
+			mcVersion := defaultMCVersion
 			if spec, err := domain.ReadPackSpec("."); err == nil {
 				if v := domain.DefaultMCVersion(*spec); v != "" {
 					mcVersion = v
@@ -112,7 +121,7 @@ func newReleaseListCmd() *cobra.Command {
 			}
 			index, err := service.ReadReleaseIndex(mcVersion)
 			if err != nil {
-				return fmt.Errorf("release list: no releases for %s", mcVersion)
+				return fmt.Errorf("%w%s", errReleaseListNoReleasesFor, mcVersion)
 			}
 			fmt.Printf("releases %s\n", mcVersion)
 			for _, r := range index.Releases {
@@ -133,21 +142,26 @@ func newReleaseShowCmd() *cobra.Command {
 		Short: "Show release details",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 2 {
-				return fmt.Errorf("release show: need minecraftVersion and packVersion")
+				return errReleaseShowNeedMinecraftVersionAndPackVersion
 			}
 			mcVersion, ver := args[0], args[1]
 			index, err := service.ReadReleaseIndex(mcVersion)
 			if err != nil {
-				return fmt.Errorf("release show: no releases for %s\nhint: run mcmod lock release set %s --version <packVersion> --type github-release --repo <owner/repo> --tag <tag>", mcVersion, mcVersion)
+				return fmt.Errorf("%w%s\nhint: run mcmod lock release set %s --version <packVersion> --type github-release --repo <owner/repo> --tag <tag>", errReleaseShowNoReleasesFor, mcVersion, mcVersion)
 			}
 			for _, r := range index.Releases {
 				if r.Version == ver {
-					data, _ := json.MarshalIndent(r, "", "  ")
-					fmt.Println(string(data))
+					data, err := json.MarshalIndent(r, "", "  ")
+					if err != nil {
+						return fmt.Errorf("marshal release: %w", err)
+					}
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(data)); err != nil {
+						return fmt.Errorf("print release: %w", err)
+					}
 					return nil
 				}
 			}
-			return fmt.Errorf("release show: version %q not found in %s", ver, mcVersion)
+			return fmt.Errorf("%w%q not found in %s", errReleaseShowVersion, ver, mcVersion)
 		},
 	}
 }
@@ -157,84 +171,81 @@ func newReleaseDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete <minecraftVersion> <packVersion> [<loader>] [--target client|server|both]",
 		Short: "Delete a release record",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) < 2 {
-				return fmt.Errorf("release delete: need minecraftVersion and packVersion")
-			}
-			if target != "" && target != "client" && target != "server" && target != "both" {
-				return fmt.Errorf("release delete: invalid --target %q (must be client, server, or both)\nhint: use --target client, server, or both", target)
-			}
-			mcVersion, ver := args[0], args[1]
-			loader := ""
-			if len(args) >= 3 {
-				loader = args[2]
-			}
-			index, err := service.ReadReleaseIndex(mcVersion)
-			if err != nil {
-				// Per spec 7.4, deleting a non-existent release record
-				// must be a graceful no-op. Loader-specific deletes (where
-				// the user passed both <loader> and --target) intentionally
-				// succeed even if the index file does not exist yet, so an
-				// operator can prepare a clean `release set` workflow
-				// without first having to seed the index.
-				if loader != "" && target != "" && target != "both" {
-					fmt.Printf("deleted release %s %s target=%s loader=%s (no index yet)\n", mcVersion, ver, target, loader)
-					return nil
-				}
-				return fmt.Errorf("release delete: no releases for %s\nhint: run mcmod lock release set %s --version <packVersion> --type github-release --repo <owner/repo> --tag <tag> first", mcVersion, mcVersion)
-			}
-			rec := index.FindRelease(ver)
-			if rec == nil {
-				// Same graceful semantics for loader-specific deletes: the
-				// record simply does not exist so there is nothing to
-				// remove. Whole-record deletes still error since deleting
-				// a non-existent version is a likely typo.
-				if loader != "" && target != "" && target != "both" {
-					fmt.Printf("deleted release %s %s target=%s loader=%s (no record)\n", mcVersion, ver, target, loader)
-					return nil
-				}
-				return fmt.Errorf("release delete: version %q not found in %s", ver, mcVersion)
-			}
-			if loader != "" {
-				// Remove a single artifact (client / server / both) for the given loader.
-				switch target {
-				case "client":
-					rec.RemoveArtifact(loader, domain.TargetClient)
-				case "server":
-					rec.RemoveArtifact(loader, domain.TargetServer)
-				default:
-					rec.RemoveArtifact(loader, domain.TargetClient)
-					rec.RemoveArtifact(loader, domain.TargetServer)
-				}
-				if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
-					return fmt.Errorf("release delete: %w", err)
-				}
-				fmt.Printf("deleted release %s %s target=%s loader=%s -> locks/releases/%s.json\n", mcVersion, ver, target, loader, mcVersion)
-				return nil
-			}
-			if !index.DeleteRelease(ver) {
-				return fmt.Errorf("release delete: version %q not found in %s", ver, mcVersion)
-			}
-			// Per spec 7.4.8, when removing the last release the index
-			// file is removed entirely so the project does not keep
-			// stale empty index files behind. When releases remain we
-			// rewrite the index in place.
-			if len(index.Releases) == 0 {
-				path := domain.ReleaseIndexPath(mcVersion)
-				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-					return fmt.Errorf("release delete: remove %s: %w", path, err)
-				}
-				fmt.Printf("deleted release %s %s -> locks/releases/%s.json\n", mcVersion, ver, mcVersion)
-				return nil
-			}
-			if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
-				return fmt.Errorf("release delete: %w", err)
-			}
-			fmt.Printf("deleted release %s %s -> locks/releases/%s.json\n", mcVersion, ver, mcVersion)
-			return nil
+		RunE: func(_ *cobra.Command, args []string) error {
+			return runReleaseDelete(args, target)
 		},
 	}
-	cmd.Flags().StringVar(&target, "target", "both", "Target: client, server, both")
-
+	cmd.Flags().StringVar(&target, "target", domain.TargetBoth, "Target: client, server, both")
 	return cmd
+}
+
+func runReleaseDelete(args []string, target string) error {
+	if len(args) < 2 {
+		return errReleaseDeleteNeedMinecraftVersionAndPackVersion
+	}
+	if target != "" && target != domain.ScopeClient && target != domain.ScopeServer && target != domain.TargetBoth {
+		return fmt.Errorf("%w%q (must be client, server, or both)\nhint: use --target client, server, or both", errReleaseDeleteInvalidTarget, target)
+	}
+	mcVersion, version := args[0], args[1]
+	loader := ""
+	if len(args) >= 3 {
+		loader = args[2]
+	}
+	index, err := service.ReadReleaseIndex(mcVersion)
+	if err != nil {
+		if narrowReleaseDelete(loader, target) {
+			fmt.Printf("deleted release %s %s target=%s loader=%s (no index yet)\n", mcVersion, version, target, loader)
+			return nil
+		}
+		return fmt.Errorf("%w%s\nhint: run mcmod lock release set %s --version <packVersion> --type github-release --repo <owner/repo> --tag <tag> first", errReleaseDeleteNoReleasesFor, mcVersion, mcVersion)
+	}
+	record := index.FindRelease(version)
+	if record == nil {
+		if narrowReleaseDelete(loader, target) {
+			fmt.Printf("deleted release %s %s target=%s loader=%s (no record)\n", mcVersion, version, target, loader)
+			return nil
+		}
+		return fmt.Errorf("%w%q not found in %s", errReleaseDeleteVersion, version, mcVersion)
+	}
+	if loader != "" {
+		return deleteReleaseArtifact(index, record, mcVersion, version, loader, target)
+	}
+	return deleteReleaseRecord(index, mcVersion, version)
+}
+
+func narrowReleaseDelete(loader, target string) bool {
+	return loader != "" && target != "" && target != domain.TargetBoth
+}
+
+func deleteReleaseArtifact(index *domain.ReleaseIndex, record *domain.ReleaseRecord, mcVersion, version, loader, target string) error {
+	switch target {
+	case domain.ScopeClient:
+		record.RemoveArtifact(loader, domain.TargetClient)
+	case domain.ScopeServer:
+		record.RemoveArtifact(loader, domain.TargetServer)
+	default:
+		record.RemoveArtifact(loader, domain.TargetClient)
+		record.RemoveArtifact(loader, domain.TargetServer)
+	}
+	if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
+		return fmt.Errorf("release delete: %w", err)
+	}
+	fmt.Printf("deleted release %s %s target=%s loader=%s -> locks/releases/%s.json\n", mcVersion, version, target, loader, mcVersion)
+	return nil
+}
+
+func deleteReleaseRecord(index *domain.ReleaseIndex, mcVersion, version string) error {
+	if !index.DeleteRelease(version) {
+		return fmt.Errorf("%w%q not found in %s", errReleaseDeleteVersion, version, mcVersion)
+	}
+	if len(index.Releases) == 0 {
+		path := domain.ReleaseIndexPath(mcVersion)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("release delete: remove %s: %w", path, err)
+		}
+	} else if err := service.WriteReleaseIndex(mcVersion, index); err != nil {
+		return fmt.Errorf("release delete: %w", err)
+	}
+	fmt.Printf("deleted release %s %s -> locks/releases/%s.json\n", mcVersion, version, mcVersion)
+	return nil
 }

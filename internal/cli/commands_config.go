@@ -21,14 +21,20 @@ func newConfigCmd() *cobra.Command {
 				if err := service.ConfigureCFKey(args[1]); err != nil {
 					return err
 				}
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "config: CurseForge API key saved")
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "config: CurseForge API key saved"); err != nil {
+					return fmt.Errorf("write config status: %w", err)
+				}
 				return nil
 			}
 			key := service.GetCFKey()
 			if key == "" {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "CurseForge API key: (not set)")
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "CurseForge API key: (not set)"); err != nil {
+					return fmt.Errorf("write config status: %w", err)
+				}
 			} else {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "CurseForge API key:", key)
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "CurseForge API key:", key); err != nil {
+					return fmt.Errorf("write config status: %w", err)
+				}
 			}
 			return nil
 		},

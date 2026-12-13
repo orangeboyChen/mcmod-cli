@@ -2,6 +2,7 @@
 // Created: 2026-06-20
 // Description: Helpers for spinning up an httptest.Server with a fixed handler.
 
+// Package testutil provides reusable test fixtures and helpers.
 package testutil
 
 import (
@@ -19,9 +20,12 @@ type testContext interface {
 // is responsible for srv.Close() (or t.Cleanup(srv.Close)).
 func FakeServer(t testContext, status int, body string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		if _, err := w.Write([]byte(body)); err != nil {
+			// The client disconnected; there is no response left to send.
+			return
+		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv

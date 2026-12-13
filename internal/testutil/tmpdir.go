@@ -20,7 +20,7 @@ func MkdirTemp(t testing.TB, sub string) string {
 		return root
 	}
 	p := filepath.Join(root, sub)
-	if err := os.MkdirAll(p, 0o755); err != nil {
+	if err := os.MkdirAll(p, 0o750); err != nil {
 		t.Fatalf("testutil.MkdirTemp mkdir %s: %v", p, err)
 	}
 	return p

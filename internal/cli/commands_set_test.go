@@ -1,5 +1,5 @@
 // File: internal/cli/commands_set_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for `mcmod set` subcommand.
 
 package cli
@@ -8,26 +8,26 @@ import (
 	"os"
 	"path/filepath"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-var _ = Describe("set", func() {
-	It("set cf-key with only one arg errors", func() {
+var _ = ginkgo.Describe("set", func() {
+	ginkgo.It("set cf-key with only one arg errors", func() {
 		_, _, err := runCLI("set", "cf-key")
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("hint"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("hint"))
 	})
-	It("set with wrong first arg errors", func() {
+	ginkgo.It("set with wrong first arg errors", func() {
 		_, _, err := runCLI("set", "wrong-arg", "value")
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("hint"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("hint"))
 	})
-	It("set cf-key --global writes project config", func() {
+	ginkgo.It("set cf-key --global writes project config", func() {
 		dir := chdirTemp(`{"packName":"t","packVersion":"1","minecraftVersion":"1.21.1","loaderName":["neoforge"]}`)
 		_, _, err := runCLI("set", "cf-key", "globalkey", "--global")
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		_, statErr := os.Stat(filepath.Join(dir, ".mcmod", "config.json"))
-		Expect(statErr).NotTo(HaveOccurred())
+		gomega.Expect(statErr).NotTo(gomega.HaveOccurred())
 	})
 })

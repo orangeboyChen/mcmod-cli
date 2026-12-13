@@ -14,62 +14,57 @@ import (
 	"github.com/orangeboyChen/mcmod-cli/internal/metadata"
 )
 
-type modJarScan struct {
-	key      string
-	path     string
-	metadata *metadata.ModInfo
-}
+const (
+	serviceNeoForge         = "neoforge"
+	serviceFabric           = "fabric"
+	minecraftDependency     = "minecraft"
+	anyDependencyVersion    = "any"
+	sharedScopeLabel        = "Shared"
+	releaseIndexTypePackage = "package"
+)
 
-// validateModFiles checks all selected mod jars before an artifact is written.
-// It reports every class conflict, unreadable jar, and missing required
-// dependency found in the same pass.
+type (
+	modJarScan struct {
+		key      string
+		path     string
+		metadata *metadata.ModInfo
+	}
+
+	// validateModFiles checks all selected mod jars before an artifact is written.
+	// It reports every class conflict, unreadable jar, and missing required
+	// dependency found in the same pass.
+
+	missingDependency struct {
+		modID   string
+		version string
+		owners  []string
+	}
+)
+
+var (
+	builtInModDeps = map[string]map[string]bool{
+		serviceNeoForge: {
+			minecraftDependency: true,
+			"java":              true,
+			serviceNeoForge:     true,
+			"forge":             true,
+			"minecraftc":        true,
+		},
+		serviceFabric: {
+			minecraftDependency:                   true,
+			"java":                                true,
+			"fabricloader":                        true,
+			"fabric-api-base":                     true,
+			"fabric-api":                          true,
+			"fabric-rendering-data-attachment-v1": true,
+		},
+	}
+)
+
 func validateModFiles(bc *buildContext, modFiles map[string]string) error {
-	keys := make([]string, 0, len(modFiles))
-	for key := range modFiles {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	owners := make(map[string][]modJarScan)
-	scans := make([]modJarScan, 0, len(keys))
-	var unreadable []string
-	for _, key := range keys {
-		jarPath := modFiles[key]
-		r, err := zip.OpenReader(jarPath)
-		if err != nil {
-			unreadable = append(unreadable, fmt.Sprintf("  - %s (%s): %v", key, filepath.Base(jarPath), err))
-			continue
-		}
-		for _, entry := range r.File {
-			if strings.HasSuffix(entry.Name, ".class") && !strings.HasSuffix(entry.Name, "/") {
-				owners[entry.Name] = append(owners[entry.Name], modJarScan{key: key, path: jarPath})
-			}
-		}
-		_ = r.Close()
-		info, metadataErr := metadata.ReadJarMetadata(jarPath)
-		if metadataErr != nil || info == nil || info.ModID == "" {
-			info = nil
-		}
-		scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info})
-	}
-
+	owners, scans, unreadable := scanModJars(modFiles)
 	var sections []string
-	var conflicts []string
-	classPaths := make([]string, 0, len(owners))
-	for classPath := range owners {
-		classPaths = append(classPaths, classPath)
-	}
-	sort.Strings(classPaths)
-	for _, classPath := range classPaths {
-		entries := owners[classPath]
-		if len(entries) < 2 {
-			continue
-		}
-		parts := make([]string, 0, len(entries))
-		for _, entry := range entries {
-			parts = append(parts, fmt.Sprintf("%s (%s)", entry.key, filepath.Base(entry.path)))
-		}
-		conflicts = append(conflicts, fmt.Sprintf("  - %s: %s", classPath, strings.Join(parts, ", ")))
-	}
+	conflicts := findClassConflicts(owners)
 	if len(conflicts) > 0 {
 		sections = append(sections, "class conflicts:\n"+strings.Join(conflicts, "\n"))
 	}
@@ -87,7 +82,61 @@ func validateModFiles(bc *buildContext, modFiles map[string]string) error {
 	if len(sections) == 0 {
 		return nil
 	}
-	return fmt.Errorf("build: mod validation failed\n%s\nhint: resolve every listed conflict or dependency before rebuilding", strings.Join(sections, "\n"))
+	return fmt.Errorf("%w\n%s\nhint: resolve every listed conflict or dependency before rebuilding", errBuildModValidationFailed, strings.Join(sections, "\n"))
+}
+
+func scanModJars(modFiles map[string]string) (owners map[string][]modJarScan, scans []modJarScan, unreadable []string) {
+	keys := make([]string, 0, len(modFiles))
+	for key := range modFiles {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	owners = make(map[string][]modJarScan)
+	scans = make([]modJarScan, 0, len(keys))
+	for _, key := range keys {
+		jarPath := modFiles[key]
+		r, err := zip.OpenReader(jarPath)
+		if err != nil {
+			unreadable = append(unreadable, fmt.Sprintf("  - %s (%s): %v", key, filepath.Base(jarPath), err))
+			continue
+		}
+		for _, entry := range r.File {
+			if strings.HasSuffix(entry.Name, ".class") && !strings.HasSuffix(entry.Name, "/") {
+				owners[entry.Name] = append(owners[entry.Name], modJarScan{key: key, path: jarPath})
+			}
+		}
+		if closeErr := r.Close(); closeErr != nil {
+			unreadable = append(unreadable, fmt.Sprintf("  - %s (%s): close archive: %v", key, filepath.Base(jarPath), closeErr))
+		}
+		info, metadataErr := metadata.ReadJarMetadata(jarPath)
+		if metadataErr != nil || info == nil || info.ModID == "" {
+			info = nil
+		}
+		scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info})
+	}
+
+	return owners, scans, unreadable
+}
+
+func findClassConflicts(owners map[string][]modJarScan) []string {
+	var conflicts []string
+	classPaths := make([]string, 0, len(owners))
+	for classPath := range owners {
+		classPaths = append(classPaths, classPath)
+	}
+	sort.Strings(classPaths)
+	for _, classPath := range classPaths {
+		entries := owners[classPath]
+		if len(entries) < 2 {
+			continue
+		}
+		parts := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			parts = append(parts, fmt.Sprintf("%s (%s)", entry.key, filepath.Base(entry.path)))
+		}
+		conflicts = append(conflicts, fmt.Sprintf("  - %s: %s", classPath, strings.Join(parts, ", ")))
+	}
+	return conflicts
 }
 
 func detectMissingRequiredDeps(bc *buildContext, modFiles map[string]string) error {
@@ -106,13 +155,7 @@ func detectMissingRequiredDeps(bc *buildContext, modFiles map[string]string) err
 	for _, item := range missing {
 		lines = append(lines, "  - "+item)
 	}
-	return fmt.Errorf("build: mod validation failed\nmissing required dependencies:\n%s\nhint: resolve every listed conflict or dependency before rebuilding", strings.Join(lines, "\n"))
-}
-
-type missingDependency struct {
-	modID   string
-	version string
-	owners  []string
+	return fmt.Errorf("%w\nmissing required dependencies:\n%s\nhint: resolve every listed conflict or dependency before rebuilding", errBuildModValidationFailed, strings.Join(lines, "\n"))
 }
 
 func collectMissingRequiredDeps(bc *buildContext, scans []modJarScan) []string {
@@ -129,26 +172,7 @@ func collectMissingRequiredDeps(bc *buildContext, scans []modJarScan) []string {
 			continue
 		}
 		for _, dep := range scan.metadata.Dependencies {
-			if !dep.Required {
-				continue
-			}
-			id := strings.ToLower(dep.ModID)
-			if whitelist[id] || provided[id] {
-				continue
-			}
-			version := dep.Ref
-			if version == "" {
-				version = "any"
-			}
-			item, ok := missing[id]
-			if !ok {
-				item = &missingDependency{modID: id, version: version}
-				missing[id] = item
-			}
-			if item.version == "any" && version != "any" {
-				item.version = version
-			}
-			item.owners = append(item.owners, fmt.Sprintf("%s requires %s", scan.key, version))
+			recordMissingDependency(missing, dep, scan.key, whitelist, provided)
 		}
 	}
 	ids := make([]string, 0, len(missing))
@@ -165,22 +189,27 @@ func collectMissingRequiredDeps(bc *buildContext, scans []modJarScan) []string {
 	return result
 }
 
-var builtInModDeps = map[string]map[string]bool{
-	"neoforge": {
-		"minecraft":  true,
-		"java":       true,
-		"neoforge":   true,
-		"forge":      true,
-		"minecraftc": true,
-	},
-	"fabric": {
-		"minecraft":                           true,
-		"java":                                true,
-		"fabricloader":                        true,
-		"fabric-api-base":                     true,
-		"fabric-api":                          true,
-		"fabric-rendering-data-attachment-v1": true,
-	},
+func recordMissingDependency(missing map[string]*missingDependency, dep metadata.DepInfo, owner string, whitelist, provided map[string]bool) {
+	if !dep.Required {
+		return
+	}
+	id := strings.ToLower(dep.ModID)
+	if whitelist[id] || provided[id] {
+		return
+	}
+	version := dep.Ref
+	if version == "" {
+		version = anyDependencyVersion
+	}
+	item, ok := missing[id]
+	if !ok {
+		item = &missingDependency{modID: id, version: version}
+		missing[id] = item
+	}
+	if item.version == anyDependencyVersion && version != anyDependencyVersion {
+		item.version = version
+	}
+	item.owners = append(item.owners, fmt.Sprintf("%s requires %s", owner, version))
 }
 
 // loaderFamily returns the loader family used by metadata identifiers per
@@ -188,8 +217,8 @@ var builtInModDeps = map[string]map[string]bool{
 // `fabric`; the rest of the supported loaders are 1-to-1.
 func loaderFamily(loader string) string {
 	switch loader {
-	case "fabric", "fabricloader":
-		return "fabric"
+	case serviceFabric, "fabricloader":
+		return serviceFabric
 	default:
 		return loader
 	}

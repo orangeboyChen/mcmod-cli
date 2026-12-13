@@ -4,22 +4,57 @@
 
 package domain
 
-// ReleaseIndex is the build artifact index.
-type ReleaseIndex struct {
-	Type             string          `json:"type"`
-	PackName         string          `json:"packName"`
-	MinecraftVersion string          `json:"minecraftVersion"`
-	Releases         []ReleaseRecord `json:"releases"`
-}
+type (
 
-// Normalize sets default fields on a ReleaseIndex.
+	// ReleaseIndex is the build artifact index.
+	ReleaseIndex struct {
+		Type             string          `json:"type"`
+		PackName         string          `json:"packName"`
+		MinecraftVersion string          `json:"minecraftVersion"`
+		Releases         []ReleaseRecord `json:"releases"`
+	}
+
+	// Normalize sets default fields on a ReleaseIndex.
+
+	// EnsureRelease finds or creates a release record for a version.
+
+	// FindRelease returns a pointer to the release record for the given version, or nil.
+
+	// DeleteRelease removes a release record by version.
+
+	// ReleaseRecord represents a single release version.
+	ReleaseRecord struct {
+		Version  string                        `json:"version"`
+		Type     string                        `json:"type"`
+		GitHub   ReleaseGitHub                 `json:"github,omitempty"`
+		Artifact map[string]ReleaseArtifactSet `json:"artifact"`
+	}
+
+	// ReleaseGitHub contains GitHub release metadata.
+	ReleaseGitHub struct {
+		Repo  string `json:"repo"`
+		Tag   string `json:"tag"`
+		Name  string `json:"name,omitempty"`
+		Body  string `json:"body,omitempty"`
+		Draft bool   `json:"draft,omitempty"`
+		Pre   bool   `json:"prerelease,omitempty"`
+	}
+
+	// ReleaseArtifactSet contains client/server artifact paths for one loader.
+	ReleaseArtifactSet struct {
+		Client string `json:"client,omitempty"`
+		Server string `json:"server,omitempty"`
+	}
+)
+
+// Normalize fills in the default release index type.
 func (ri *ReleaseIndex) Normalize() {
 	if ri.Type == "" {
-		ri.Type = "package"
+		ri.Type = releaseTypePackage
 	}
 }
 
-// EnsureRelease finds or creates a release record for a version.
+// EnsureRelease returns an existing release or appends a new one.
 func (ri *ReleaseIndex) EnsureRelease(version, releaseType string) *ReleaseRecord {
 	for i := range ri.Releases {
 		if ri.Releases[i].Version == version {
@@ -31,7 +66,7 @@ func (ri *ReleaseIndex) EnsureRelease(version, releaseType string) *ReleaseRecor
 	return &ri.Releases[len(ri.Releases)-1]
 }
 
-// FindRelease returns a pointer to the release record for the given version, or nil.
+// FindRelease returns the matching record, or nil when absent.
 func (ri *ReleaseIndex) FindRelease(version string) *ReleaseRecord {
 	for i := range ri.Releases {
 		if ri.Releases[i].Version == version {
@@ -41,7 +76,7 @@ func (ri *ReleaseIndex) FindRelease(version string) *ReleaseRecord {
 	return nil
 }
 
-// DeleteRelease removes a release record by version.
+// DeleteRelease removes a release by version and reports whether it existed.
 func (ri *ReleaseIndex) DeleteRelease(version string) bool {
 	for i, r := range ri.Releases {
 		if r.Version == version {
@@ -50,30 +85,6 @@ func (ri *ReleaseIndex) DeleteRelease(version string) bool {
 		}
 	}
 	return false
-}
-
-// ReleaseRecord represents a single release version.
-type ReleaseRecord struct {
-	Version  string                        `json:"version"`
-	Type     string                        `json:"type"`
-	GitHub   ReleaseGitHub                 `json:"github,omitempty"`
-	Artifact map[string]ReleaseArtifactSet `json:"artifact"`
-}
-
-// ReleaseGitHub contains GitHub release metadata.
-type ReleaseGitHub struct {
-	Repo  string `json:"repo"`
-	Tag   string `json:"tag"`
-	Name  string `json:"name,omitempty"`
-	Body  string `json:"body,omitempty"`
-	Draft bool   `json:"draft,omitempty"`
-	Pre   bool   `json:"prerelease,omitempty"`
-}
-
-// ReleaseArtifactSet contains client/server artifact paths for one loader.
-type ReleaseArtifactSet struct {
-	Client string `json:"client,omitempty"`
-	Server string `json:"server,omitempty"`
 }
 
 // SetArtifact sets an artifact path for a loader and target.

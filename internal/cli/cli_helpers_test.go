@@ -1,5 +1,5 @@
 // File: internal/cli/cli_helpers_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Test helpers shared by cli/*_test.go files (GinkgoT temp dir, CLI execution capture, spec/lock writers).
 
 package cli
@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
@@ -21,14 +21,15 @@ import (
 // of the test and writes the provided packspec.json. Returns the temp dir.
 // Project configuration stays inside that temporary working directory.
 func chdirTemp(spec string) string {
-	dir := GinkgoT().TempDir()
-	orig, _ := os.Getwd()
-	DeferCleanup(func() {
-		_ = os.Chdir(orig)
+	dir := ginkgo.GinkgoT().TempDir()
+	orig, getwdErr25 := os.Getwd()
+	gomega.Expect(getwdErr25).NotTo(gomega.HaveOccurred())
+	ginkgo.DeferCleanup(func() {
+		gomega.Expect(os.Chdir(orig)).To(gomega.Succeed())
 	})
-	Expect(os.Chdir(dir)).To(Succeed())
+	gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
 	if spec != "" {
-		Expect(os.WriteFile(filepath.Join(dir, "packspec.json"), []byte(spec), 0644)).To(Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "packspec.json"), []byte(spec), 0o600)).To(gomega.Succeed())
 	}
 	return dir
 }
@@ -36,7 +37,7 @@ func chdirTemp(spec string) string {
 // runCLI executes the cobra app with the given args and returns (stdout, stderr, err).
 // It captures both the cobra buffers and direct os.Stdout/os.Stderr writes
 // (some commands use fmt.Println directly rather than cmd.OutOrStderr()).
-func runCLI(args ...string) (string, string, error) {
+func runCLI(args ...string) (stdoutText, stderrText string, runErr error) {
 	cmd := NewApp()
 	out := new(bytes.Buffer)
 	errBuf := new(bytes.Buffer)
@@ -47,30 +48,31 @@ func runCLI(args ...string) (string, string, error) {
 	cmd.SetArgs(args)
 	origStdout := os.Stdout
 	origStderr := os.Stderr
-	rOut, wOut, _ := os.Pipe()
-	rErr, wErr, _ := os.Pipe()
+	rOut, wOut, ignoredErr51 := os.Pipe()
+	gomega.Expect(ignoredErr51).NotTo(gomega.HaveOccurred())
+	rErr, wErr, ignoredErr52 := os.Pipe()
+	gomega.Expect(ignoredErr52).NotTo(gomega.HaveOccurred())
 	os.Stdout = wOut
 	os.Stderr = wErr
 	err := cmd.Execute()
-	wOut.Close()
-	wErr.Close()
+	gomega.Expect(wOut.Close()).To(gomega.Succeed())
+	gomega.Expect(wErr.Close()).To(gomega.Succeed())
 	os.Stdout = origStdout
 	os.Stderr = origStderr
-	stdoutBytes, _ := io.ReadAll(rOut)
-	stderrBytes, _ := io.ReadAll(rErr)
+	stdoutBytes, ignoredErr60 := io.ReadAll(rOut)
+	gomega.Expect(ignoredErr60).NotTo(gomega.HaveOccurred())
+	stderrBytes, ignoredErr61 := io.ReadAll(rErr)
+	gomega.Expect(ignoredErr61).NotTo(gomega.HaveOccurred())
 	return out.String() + string(stdoutBytes), errBuf.String() + string(stderrBytes), err
 }
 
-func writePackSpec(dir, spec string) {
-	Expect(os.WriteFile(filepath.Join(dir, "packspec.json"), []byte(spec), 0644)).To(Succeed())
-}
-
 func ensureLocksDir(dir string) {
-	Expect(os.MkdirAll(filepath.Join(dir, "locks", "dependencies"), 0755)).To(Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Join(dir, "locks", "dependencies"), 0o750)).To(gomega.Succeed())
 }
 
-func writeLockJSON(dir, mc, loader string, lock *domain.PackLock) {
-	p := filepath.Join(dir, "locks", "dependencies", mc+"-"+loader+".json")
-	data, _ := json.MarshalIndent(lock, "", "  ")
-	Expect(os.WriteFile(p, data, 0644)).To(Succeed())
+func writeLockJSON(dir string, lock *domain.PackLock) {
+	p := filepath.Join(dir, "locks", "dependencies", lock.MinecraftVersion+"-"+lock.Loader+".json")
+	data, ignoredErr75 := json.MarshalIndent(lock, "", "  ")
+	gomega.Expect(ignoredErr75).NotTo(gomega.HaveOccurred())
+	gomega.Expect(os.WriteFile(p, data, 0o600)).To(gomega.Succeed())
 }

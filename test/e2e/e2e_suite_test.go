@@ -1,11 +1,10 @@
 // File: test/e2e/e2e_suite_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo test suite for mcmod CLI end-to-end tests.
 
 package test
 
 import (
-	"archive/zip"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,29 +13,32 @@ import (
 	"strings"
 	"testing"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
+var (
+	mcmodBin string
+
+	_ = ginkgo.BeforeSuite(func() {
+		buildDir := ginkgo.GinkgoT().TempDir()
+		// Build the CLI binary
+		mcmodBin = filepath.Join(buildDir, "mcmod")
+		cmd := exec.Command("go", "build", "-o", mcmodBin, "github.com/orangeboyChen/mcmod-cli/cmd/mcmod")
+		output, err := cmd.CombinedOutput()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "build mcmod: %s", string(output))
+	})
+)
+
 func TestIntegration(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Integration Suite")
+	t.Parallel()
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Integration Suite")
 }
 
-var mcmodBin string
-
-var _ = BeforeSuite(func() {
-	buildDir := GinkgoT().TempDir()
-	// Build the CLI binary
-	mcmodBin = filepath.Join(buildDir, "mcmod")
-	cmd := exec.Command("go", "build", "-o", mcmodBin, "github.com/orangeboyChen/mcmod-cli/cmd/mcmod")
-	output, err := cmd.CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "build mcmod: %s", string(output))
-})
-
-func runMcmod(dir string, args ...string) (string, string, error) {
+func runMcmod(dir string, args ...string) (stdoutText, stderrText string, runErr error) {
 	cmd := exec.Command(mcmodBin, args...)
 	cmd.Dir = dir
 	// Isolate the process key; project state is already rooted in cmd.Dir.
@@ -58,38 +60,16 @@ func runMcmod(dir string, args ...string) (string, string, error) {
 
 func writeLockFile(dir, mcVersion, loader string, lock *domain.PackLock) {
 	p := filepath.Join(dir, "locks", "dependencies", fmt.Sprintf("%s-%s.json", mcVersion, loader))
-	Expect(os.MkdirAll(filepath.Dir(p), 0755)).To(Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Dir(p), 0o750)).To(gomega.Succeed())
 	data, err := json.MarshalIndent(lock, "", "  ")
-	Expect(err).NotTo(HaveOccurred())
-	Expect(os.WriteFile(p, data, 0644)).To(Succeed())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(os.WriteFile(p, data, 0o600)).To(gomega.Succeed())
 }
 
-func writeReleaseIndexFile(dir, mcVersion string, index *domain.ReleaseIndex) {
-	p := filepath.Join(dir, "locks", "releases", fmt.Sprintf("%s.json", mcVersion))
-	Expect(os.MkdirAll(filepath.Dir(p), 0755)).To(Succeed())
+func writeReleaseIndexFile(dir string, index *domain.ReleaseIndex) {
+	p := filepath.Join(dir, "locks", "releases", index.MinecraftVersion+".json")
+	gomega.Expect(os.MkdirAll(filepath.Dir(p), 0o750)).To(gomega.Succeed())
 	data, err := json.MarshalIndent(index, "", "  ")
-	Expect(err).NotTo(HaveOccurred())
-	Expect(os.WriteFile(p, data, 0644)).To(Succeed())
-}
-
-func createFixtureJar(dir, name, metaType, metaContent string) string {
-	p := filepath.Join(dir, name)
-	f, err := os.Create(p)
-	Expect(err).NotTo(HaveOccurred())
-	defer f.Close()
-	w := zip.NewWriter(f)
-	defer w.Close()
-	metaPath := "fabric.mod.json"
-	if metaType == "neoforge" {
-		metaPath = "META-INF/neoforge.mods.toml"
-	}
-	entry, err := w.Create(metaPath)
-	Expect(err).NotTo(HaveOccurred())
-	_, err = entry.Write([]byte(metaContent))
-	Expect(err).NotTo(HaveOccurred())
-	classEntry, err := w.Create("com/example/Foo.class")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = classEntry.Write([]byte("fake class data"))
-	Expect(err).NotTo(HaveOccurred())
-	return p
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(os.WriteFile(p, data, 0o600)).To(gomega.Succeed())
 }

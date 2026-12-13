@@ -14,7 +14,7 @@ import (
 
 func newVersionCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "version",
+		Use:   versionCommandName,
 		Short: "Print version information",
 		Long: `Print the mcmod CLI release version.
 
