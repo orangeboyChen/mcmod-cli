@@ -30,14 +30,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
-      - name: Cache Go modules and build outputs
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ubuntu-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: ubuntu-go-
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
       - name: Check formatting
