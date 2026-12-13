@@ -21,7 +21,7 @@ func CreateReleaseRecord(mcVersion, version, releaseType string, github *domain.
 	index, err := ReadReleaseIndex(mcVersion)
 	if err != nil {
 		index = &domain.ReleaseIndex{
-			Type:             "package",
+			Type:             releaseIndexTypePackage,
 			PackName:         packName,
 			MinecraftVersion: mcVersion,
 		}

@@ -1,5 +1,5 @@
 // File: test/e2e/integration4_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: End-to-end build tests that inspect the produced zip
 // artifacts in detail — file contents, scope separation, and override
 // directories.
@@ -13,42 +13,47 @@ import (
 	"path/filepath"
 	"strings"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
 // setupBuildableProject creates a project with packspec + lock + jars +
 // overrides in dir. Returns the path to the dir.
-func setupBuildableProject(d string, mcVersion, loader, loaderVersion string) {
-	os.MkdirAll(filepath.Join(d, "mods"), 0755)
-	os.MkdirAll(filepath.Join(d, "config"), 0755)
-	os.MkdirAll(filepath.Join(d, "defaultconfigs"), 0755)
-	os.MkdirAll(filepath.Join(d, "resourcepacks"), 0755)
+func setupBuildableProject(d string) {
+	mcVersion := "1.21.1"
+	loader := "neoforge"
+	loaderVersion := "21.1.219"
+	gomega.Expect(os.MkdirAll(filepath.Join(d, "mods"), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Join(d, "config"), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Join(d, "defaultconfigs"), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Join(d, "resourcepacks"), 0o750)).To(gomega.Succeed())
 	for _, name := range []string{"shared.jar", "client.jar", "server.jar"} {
 		var buf bytes.Buffer
 		w := zip.NewWriter(&buf)
-		e, _ := w.Create("META-INF/test.txt")
-		_, _ = e.Write([]byte("test"))
-		_ = w.Close()
-		_ = os.WriteFile(filepath.Join(d, "mods", name), buf.Bytes(), 0644)
+		e, ioErr32 := w.Create("META-INF/test.txt")
+		gomega.Expect(ioErr32).To(gomega.Succeed())
+		_, ioErr33 := e.Write([]byte("test"))
+		gomega.Expect(ioErr33).To(gomega.Succeed())
+		gomega.Expect(w.Close()).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(d, "mods", name), buf.Bytes(), 0o600)).To(gomega.Succeed())
 	}
-	os.WriteFile(filepath.Join(d, "config", "common.cfg"), []byte("cfg"), 0644)
-	os.WriteFile(filepath.Join(d, "defaultconfigs", "default.toml"), []byte("d"), 0644)
-	os.WriteFile(filepath.Join(d, "resourcepacks", "rp.zip"), []byte("rp"), 0644)
-	os.WriteFile(filepath.Join(d, "server.properties"), []byte("server-port=25565"), 0644)
-	os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
+	gomega.Expect(os.WriteFile(filepath.Join(d, "config", "common.cfg"), []byte("cfg"), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "defaultconfigs", "default.toml"), []byte("d"), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "resourcepacks", "rp.zip"), []byte("rp"), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "server.properties"), []byte("server-port=25565"), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
 		"packName": "buildtest", "serverPackName": "buildtest-server",
 		"packVersion": "1.5.0",
-		"minecraftVersion": "`+mcVersion+`",
+		"minecraftVersion": "`+"1.21.1"+`",
 		"loaderName": ["`+loader+`:`+loaderVersion+`"],
 		"mods": {
 			"shared-mod": {"scope": "shared", "source": {"type": "local", "path": "./mods/shared.jar"}},
 			"client-mod": {"scope": "client", "source": {"type": "local", "path": "./mods/client.jar"}},
 			"server-mod": {"scope": "server", "source": {"type": "local", "path": "./mods/server.jar"}}
 		}
-	}`), 0644)
+	}`), 0o600)).To(gomega.Succeed())
 	lock := &domain.PackLock{
 		Loader: loader, LoaderVersion: loaderVersion,
 		MinecraftVersion: mcVersion,
@@ -69,26 +74,28 @@ func setupBuildableProject(d string, mcVersion, loader, loaderVersion string) {
 // has at least one eligible mod to emit in the manifest. Jars are staged in
 // the expected .mcmod/cache/curseforge/<modId>/<fileId>/<fileName> tree so
 // resolveModJar does not try to download.
-func setupCfBuildableProject(d string, mcVersion, loader, loaderVersion string) {
-	os.MkdirAll(filepath.Join(d, "config"), 0755)
-	os.WriteFile(filepath.Join(d, "config", "common.cfg"), []byte("cfg"), 0644)
-	os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
+func setupCfBuildableProject(d, mcVersion, loader, loaderVersion string) {
+	gomega.Expect(os.MkdirAll(filepath.Join(d, "config"), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "config", "common.cfg"), []byte("cfg"), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
 		"packName": "buildtest", "packVersion": "1.5.0",
-		"minecraftVersion": "`+mcVersion+`",
+		"minecraftVersion": "`+"1.21.1"+`",
 		"loaderName": ["`+loader+`:`+loaderVersion+`"],
 		"mods": {
 			"cf-mod": {"scope": "shared", "source": {"type": "curseforge", "modId": 111, "fileId": 222}}
 		}
-	}`), 0644)
+	}`), 0o600)).To(gomega.Succeed())
 	// Stage the cached jar.
 	cached := filepath.Join(d, ".mcmod", "cache", "curseforge", "111", "222", "cf-mod.jar")
-	Expect(os.MkdirAll(filepath.Dir(cached), 0755)).To(Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Dir(cached), 0o750)).To(gomega.Succeed())
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
-	e, _ := w.Create("META-INF/test.txt")
-	_, _ = e.Write([]byte("test"))
-	_ = w.Close()
-	Expect(os.WriteFile(cached, buf.Bytes(), 0644)).To(Succeed())
+	e, ioErr88 := w.Create("META-INF/test.txt")
+	gomega.Expect(ioErr88).To(gomega.Succeed())
+	_, ioErr89 := e.Write([]byte("test"))
+	gomega.Expect(ioErr89).To(gomega.Succeed())
+	gomega.Expect(w.Close()).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(cached, buf.Bytes(), 0o600)).To(gomega.Succeed())
 	lock := &domain.PackLock{
 		Loader: loader, LoaderVersion: loaderVersion,
 		MinecraftVersion: mcVersion,
@@ -103,8 +110,8 @@ func setupCfBuildableProject(d string, mcVersion, loader, loaderVersion string) 
 // zipEntries returns the list of names in a zip file.
 func zipEntries(path string) []string {
 	r, err := zip.OpenReader(path)
-	Expect(err).NotTo(HaveOccurred(), "open %s", path)
-	defer r.Close()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open %s", path)
+	defer func() { gomega.Expect(r.Close()).To(gomega.Succeed()) }()
 	names := make([]string, 0, len(r.File))
 	for _, f := range r.File {
 		names = append(names, f.Name)
@@ -132,248 +139,254 @@ func zipContainsAny(path, prefix string) bool {
 	return false
 }
 
-var _ = Describe("Integration4: build zip content", func() {
+var _ = ginkgo.Describe("Integration4: build zip content", func() {
 	var d string
 
-	BeforeEach(func() {
-		d = GinkgoT().TempDir()
+	ginkgo.BeforeEach(func() {
+		d = ginkgo.GinkgoT().TempDir()
 	})
 
 	// ============== L01: build target flags ==============
-	Describe("L01: build --target flags", func() {
-		It("L01-1: build --target both writes both zips", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+	ginkgo.Describe("L01: build --target flags", func() {
+		ginkgo.It("L01-1: build --target both writes both zips", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "both")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(gomega.BeAnExistingFile())
 		})
-		It("L01-2: build --target client writes only client zip", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-2: build --target client writes only client zip", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).NotTo(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).NotTo(gomega.BeAnExistingFile())
 		})
-		It("L01-3: build --target server writes only server zip", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-3: build --target server writes only server zip", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(BeAnExistingFile())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).NotTo(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).NotTo(gomega.BeAnExistingFile())
 		})
-		It("L01-4: build without --target defaults to both", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-4: build without --target defaults to both", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(gomega.BeAnExistingFile())
 		})
-		It("L01-5: build with --build-type cf is accepted", func() {
+		ginkgo.It("L01-5: build with --build-type cf is accepted", func() {
 			setupCfBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
 			stdout, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--build-type", "cf", "--target", "client", "--force")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("artifact cf:"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("artifact cf:"))
 		})
-		It("L01-6: build with --build-type all is accepted", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-6: build with --build-type all is accepted", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--build-type", "all", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		})
-		It("L01-7: build --force allows overwriting an existing zip", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-7: build --force allows overwriting an existing zip", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			_, _, err = runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 			_, _, err = runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client", "--force")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		})
-		It("L01-8: build with invalid target fails", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L01-8: build with invalid target fails", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "wrong")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
-		It("L01-9: build without spec fails with hint", func() {
+		ginkgo.It("L01-9: build without spec fails with hint", func() {
 			_, stderr, err := runMcmod(d, "build", "1.21.1", "neoforge")
-			Expect(err).To(HaveOccurred())
-			Expect(stderr).To(ContainSubstring("hint"))
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(stderr).To(gomega.ContainSubstring("hint"))
 		})
-		It("L01-10: build without lock fails with hint", func() {
-			os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
+		ginkgo.It("L01-10: build without lock fails with hint", func() {
+			gomega.Expect(os.WriteFile(filepath.Join(d, "packspec.json"), []byte(`{
 				"packName": "p", "packVersion": "0.1.0",
 				"minecraftVersion": "1.21.1",
 				"loaderName": ["neoforge:21.1.219"]
-			}`), 0644)
+			}`), 0o600)).To(gomega.Succeed())
 			_, stderr, err := runMcmod(d, "build", "1.21.1", "neoforge")
-			Expect(err).To(HaveOccurred())
-			Expect(stderr).To(ContainSubstring("hint"))
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(stderr).To(gomega.ContainSubstring("hint"))
 		})
 	})
 
 	// ============== L02: zip content verification ==============
-	Describe("L02: zip content verification", func() {
-		It("L02-1: client zip contains mods/shared.jar and mods/client.jar", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+	ginkgo.Describe("L02: zip content verification", func() {
+		ginkgo.It("L02-1: client zip contains mods/shared.jar and mods/client.jar", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")
-			Expect(zipHasPath(zp, "mods/shared.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/client.jar")).To(BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/shared.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/client.jar")).To(gomega.BeTrue())
 		})
-		It("L02-2: client zip does NOT contain mods/server.jar", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-2: client zip does NOT contain mods/server.jar", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")
-			Expect(zipHasPath(zp, "mods/server.jar")).To(BeFalse())
+			gomega.Expect(zipHasPath(zp, "mods/server.jar")).To(gomega.BeFalse())
 		})
-		It("L02-3: server zip contains mods/shared.jar and mods/server.jar", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-3: server zip contains mods/shared.jar and mods/server.jar", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zipHasPath(zp, "mods/shared.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/server.jar")).To(BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/shared.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/server.jar")).To(gomega.BeTrue())
 		})
-		It("L02-4: server zip does NOT contain mods/client.jar", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-4: server zip does NOT contain mods/client.jar", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zipHasPath(zp, "mods/client.jar")).To(BeFalse())
+			gomega.Expect(zipHasPath(zp, "mods/client.jar")).To(gomega.BeFalse())
 		})
-		It("L02-5: client zip contains resourcepacks/", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-5: client zip contains resourcepacks/", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")
-			Expect(zipContainsAny(zp, "resourcepacks/")).To(BeTrue())
+			gomega.Expect(zipContainsAny(zp, "resourcepacks/")).To(gomega.BeTrue())
 		})
-		It("L02-6: server zip contains defaultconfigs/", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-6: server zip contains defaultconfigs/", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zipContainsAny(zp, "defaultconfigs/")).To(BeTrue())
+			gomega.Expect(zipContainsAny(zp, "defaultconfigs/")).To(gomega.BeTrue())
 		})
-		It("L02-7: server zip contains server.properties", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-7: server zip contains server.properties", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zipHasPath(zp, "server.properties")).To(BeTrue())
+			gomega.Expect(zipHasPath(zp, "server.properties")).To(gomega.BeTrue())
 		})
-		It("L02-8: both zips contain config/", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-8: both zips contain config/", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "both")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			client := filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")
 			server := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zipContainsAny(client, "config/")).To(BeTrue())
-			Expect(zipContainsAny(server, "config/")).To(BeTrue())
+			gomega.Expect(zipContainsAny(client, "config/")).To(gomega.BeTrue())
+			gomega.Expect(zipContainsAny(server, "config/")).To(gomega.BeTrue())
 		})
-		It("L02-9: zip filename format uses loaderVersion in middle", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-9: zip filename format uses loaderVersion in middle", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
 		})
-		It("L02-10: zip uses serverPackName for server zip", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-10: zip uses serverPackName for server zip", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")
-			Expect(zp).To(BeAnExistingFile())
+			gomega.Expect(zp).To(gomega.BeAnExistingFile())
 		})
-		It("L02-11: zip uses packName for client zip", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-11: zip uses packName for client zip", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			zp := filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")
-			Expect(zp).To(BeAnExistingFile())
+			gomega.Expect(zp).To(gomega.BeAnExistingFile())
 		})
-		It("L02-12: zip filename embeds packVersion in path", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L02-12: zip filename embeds packVersion in path", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			// packVersion is 1.5.0, so the file should be under releases/v1.5.0/
-			entries, _ := os.ReadDir(filepath.Join(d, "releases"))
-			Expect(entries).To(HaveLen(1))
-			Expect(entries[0].Name()).To(Equal("v1.5.0"))
+			entries, ignoredErr301 := os.ReadDir(filepath.Join(d, "releases"))
+			gomega.Expect(ignoredErr301).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(1))
+			gomega.Expect(entries[0].Name()).To(gomega.Equal("v1.5.0"))
 		})
 	})
 
 	// ============== L03: build output messages ==============
-	Describe("L03: build output messages", func() {
-		It("L03-1: build success prints 'built' on stdout or stderr", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+	ginkgo.Describe("L03: build output messages", func() {
+		ginkgo.It("L03-1: build success prints 'built' on stdout or stderr", func() {
+			setupBuildableProject(d)
 			stdout, stderr, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			combined := stdout + stderr
-			Expect(combined).To(ContainSubstring("built"))
+			gomega.Expect(combined).To(gomega.ContainSubstring("built"))
 		})
-		It("L03-2: build with no second build (different target) writes only that one", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L03-2: build with no second build (different target) writes only that one", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			_, _, err = runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-server-1.21.1-neoforge-21.1.219-server.zip")).To(gomega.BeAnExistingFile())
 		})
-		It("L03-3: build 0 args uses default mc/loader", func() {
-			setupBuildableProject(d, "1.21.1", "neoforge", "21.1.219")
+		ginkgo.It("L03-3: build 0 args uses default mc/loader", func() {
+			setupBuildableProject(d)
 			_, _, err := runMcmod(d, "build")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(BeAnExistingFile())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(filepath.Join(d, "releases", "v1.5.0", "buildtest-1.21.1-neoforge-21.1.219-client.zip")).To(gomega.BeAnExistingFile())
 		})
 	})
 
 	// ============== L04: build with example seed (3 mods: create, jei, server-enhanced) ==============
-	Describe("L04: build with generated e2e workspace", func() {
-		It("L04-1: example seed build --target both creates 2 zips", func() {
-			copyExampleWorkspace(GinkgoT(), d)
+	ginkgo.Describe("L04: build with generated e2e workspace", func() {
+		ginkgo.It("L04-1: example seed build --target both creates 2 zips", func() {
+			copyExampleWorkspace(ginkgo.GinkgoT(), d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "both")
-			Expect(err).NotTo(HaveOccurred())
-			entries, _ := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
-			Expect(entries).To(HaveLen(2))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			entries, ignoredErr339 := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
+			gomega.Expect(ignoredErr339).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(2))
 		})
-		It("L04-2: example seed build --target client creates 1 zip", func() {
-			copyExampleWorkspace(GinkgoT(), d)
+		ginkgo.It("L04-2: example seed build --target client creates 1 zip", func() {
+			copyExampleWorkspace(ginkgo.GinkgoT(), d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			entries, _ := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
-			Expect(entries).To(HaveLen(1))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			entries, ignoredErr346 := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
+			gomega.Expect(ignoredErr346).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(1))
 		})
-		It("L04-3: example seed build --target server creates 1 zip", func() {
-			copyExampleWorkspace(GinkgoT(), d)
+		ginkgo.It("L04-3: example seed build --target server creates 1 zip", func() {
+			copyExampleWorkspace(ginkgo.GinkgoT(), d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			entries, _ := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
-			Expect(entries).To(HaveLen(1))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			entries, ignoredErr353 := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
+			gomega.Expect(ignoredErr353).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(1))
 		})
-		It("L04-4: example seed client zip contains create.jar and jei.jar but not server-enhanced.jar", func() {
-			copyExampleWorkspace(GinkgoT(), d)
+		ginkgo.It("L04-4: example seed client zip contains create.jar and jei.jar but not server-enhanced.jar", func() {
+			copyExampleWorkspace(ginkgo.GinkgoT(), d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			entries, _ := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
-			Expect(entries).To(HaveLen(1))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			entries, ignoredErr360 := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
+			gomega.Expect(ignoredErr360).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(1))
 			zp := filepath.Join(d, "releases", "v0.1.0", entries[0].Name())
-			Expect(zipHasPath(zp, "mods/create-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/jei-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(BeFalse())
+			gomega.Expect(zipHasPath(zp, "mods/create-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/jei-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(gomega.BeFalse())
 		})
-		It("L04-5: example seed server zip contains create.jar and server-enhanced.jar but not jei.jar", func() {
-			copyExampleWorkspace(GinkgoT(), d)
+		ginkgo.It("L04-5: example seed server zip contains create.jar and server-enhanced.jar but not jei.jar", func() {
+			copyExampleWorkspace(ginkgo.GinkgoT(), d)
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			entries, _ := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
-			Expect(entries).To(HaveLen(1))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			entries, ignoredErr371 := os.ReadDir(filepath.Join(d, "releases", "v0.1.0"))
+			gomega.Expect(ignoredErr371).NotTo(gomega.HaveOccurred())
+			gomega.Expect(entries).To(gomega.HaveLen(1))
 			zp := filepath.Join(d, "releases", "v0.1.0", entries[0].Name())
-			Expect(zipHasPath(zp, "mods/create-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasPath(zp, "mods/jei-1.21.1-neoforge.jar")).To(BeFalse())
+			gomega.Expect(zipHasPath(zp, "mods/create-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasPath(zp, "mods/jei-1.21.1-neoforge.jar")).To(gomega.BeFalse())
 		})
 	})
 })

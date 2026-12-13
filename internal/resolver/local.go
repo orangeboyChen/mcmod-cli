@@ -17,13 +17,13 @@ func ResolveLocalSource(path, mcVersion, loader string) (*domain.LockedSource, e
 	resolved := strings.ReplaceAll(strings.ReplaceAll(path, "{mcVersion}", mcVersion), "{loader}", loader)
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("local: file not found %q", resolved)
+		return nil, fmt.Errorf("%w%q", errLocalFileNotFound, resolved)
 	}
 	if info.IsDir() {
-		return nil, fmt.Errorf("local: path must be a file, not directory %q", resolved)
+		return nil, fmt.Errorf("%w%q", errLocalPathMustBeAFile, resolved)
 	}
 	if !strings.HasSuffix(resolved, ".jar") {
-		return nil, fmt.Errorf("local: file must be a .jar %q", resolved)
+		return nil, fmt.Errorf("%w%q", errLocalFileMustBeAJar, resolved)
 	}
-	return &domain.LockedSource{Type: "local", Path: resolved, FileName: info.Name()}, nil
+	return &domain.LockedSource{Type: domain.SourceLocal, Path: resolved, FileName: info.Name()}, nil
 }

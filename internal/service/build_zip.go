@@ -1,21 +1,25 @@
 // File: internal/service/build_zip.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Build-time zip output (path naming, content layout, file/dir writers).
 
 package service
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+
+	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
 // zipBaseName returns the zip basename prefix for a target build.
 // Per spec 7.5.4/7.5.5, client uses packName; server uses serverPackName (or packName fallback).
 func (bc *buildContext) zipBaseName(target string) string {
-	if target == "server" {
+	if target == domain.ScopeServer {
 		name := bc.Spec.ServerPackName
 		if name == "" {
 			name = bc.Spec.PackName
@@ -40,39 +44,43 @@ func (bc *buildContext) buildZip(target, path string, modFiles map[string]string
 	return bc.buildZipWith(target, path, modFiles, false)
 }
 
-func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]string, force bool) error {
+func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]string, force bool) (retErr error) {
 	if err := validateModFiles(bc, modFiles); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	if !force {
 		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("artifact already exists at %s (use --force to overwrite)", path)
+			return fmt.Errorf("%w%s (use --force to overwrite)", errArtifactAlreadyExistsAt, path)
 		}
 	}
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close zip file: %w", closeErr))
+		}
+	}()
 	w := zip.NewWriter(f)
-	defer w.Close()
+	defer func() {
+		if closeErr := w.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("finish zip: %w", closeErr))
+		}
+	}()
+	return bc.writeZipContents(w, target, modFiles)
+}
 
+func (bc *buildContext) writeZipContents(w *zip.Writer, target string, modFiles map[string]string) error {
 	// mods/<fileName> in deterministic key order
 	keys := make([]string, 0, len(modFiles))
 	for k := range modFiles {
 		keys = append(keys, k)
 	}
-	// stable sort by key
-	for i := 0; i < len(keys); i++ {
-		for j := i + 1; j < len(keys); j++ {
-			if keys[j] < keys[i] {
-				keys[i], keys[j] = keys[j], keys[i]
-			}
-		}
-	}
+	sort.Strings(keys)
 	for _, key := range keys {
 		jarPath := modFiles[key]
 		baseName := filepath.Base(jarPath)
@@ -86,21 +94,23 @@ func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]st
 		return err
 	}
 	// defaultconfigs/ for server, optional for client
-	if target == "server" {
+	if target == domain.ScopeServer {
 		if err := addDirToZip(w, filepath.Join(bc.RootDir, "defaultconfigs"), "defaultconfigs"); err != nil {
 			return err
 		}
 	}
 	// resourcepacks/ for client only
-	if target == "client" {
+	if target == domain.ScopeClient {
 		if err := addDirToZip(w, filepath.Join(bc.RootDir, "resourcepacks"), "resourcepacks"); err != nil {
 			return err
 		}
 	}
 	// server-only files
-	if target == "server" {
+	if target == domain.ScopeServer {
 		for _, fname := range []string{"server.properties", "whitelist.json", "ops.json"} {
-			_ = addFileToZip(w, filepath.Join(bc.RootDir, fname), fname)
+			if err := addFileToZip(w, filepath.Join(bc.RootDir, fname), fname); err != nil {
+				return fmt.Errorf("add server file %s: %w", fname, err)
+			}
 		}
 	}
 	return nil
@@ -108,7 +118,7 @@ func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]st
 
 // addFileToZip adds a single file to the zip under the given entry name.
 // If the source file is missing it returns nil (optional files).
-func addFileToZip(w *zip.Writer, src, entry string) error {
+func addFileToZip(w *zip.Writer, src, entry string) (retErr error) {
 	if _, err := os.Stat(src); err != nil {
 		return nil
 	}
@@ -116,7 +126,11 @@ func addFileToZip(w *zip.Writer, src, entry string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close source file: %w", closeErr))
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil {
 		return err

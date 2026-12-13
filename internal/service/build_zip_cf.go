@@ -26,32 +26,42 @@ import (
 // snake_case JSON tags so the file matches the published schema byte for
 // byte; do not rename fields without bumping the contract with downstream
 // launchers.
-type curseforgeManifest struct {
-	Minecraft       curseforgeMinecraft     `json:"minecraft"`
-	ManifestType    string                  `json:"manifestType"`
-	ManifestVersion int                     `json:"manifestVersion"`
-	Name            string                  `json:"name"`
-	Version         string                  `json:"version"`
-	Author          string                  `json:"author,omitempty"`
-	Files           []curseforgeManifestMod `json:"files"`
-	Overrides       string                  `json:"overrides"`
-}
+type (
+	curseforgeManifest struct {
+		Minecraft       curseforgeMinecraft     `json:"minecraft"`
+		ManifestType    string                  `json:"manifestType"`
+		ManifestVersion int                     `json:"manifestVersion"`
+		Name            string                  `json:"name"`
+		Version         string                  `json:"version"`
+		Author          string                  `json:"author,omitempty"`
+		Files           []curseforgeManifestMod `json:"files"`
+		Overrides       string                  `json:"overrides"`
+	}
 
-type curseforgeMinecraft struct {
-	Version    string                  `json:"version"`
-	ModLoaders []curseforgeModLoaderID `json:"modLoaders"`
-}
+	curseforgeMinecraft struct {
+		Version    string                  `json:"version"`
+		ModLoaders []curseforgeModLoaderID `json:"modLoaders"`
+	}
 
-type curseforgeModLoaderID struct {
-	ID      string `json:"id"`
-	Primary bool   `json:"primary"`
-}
+	curseforgeModLoaderID struct {
+		ID      string `json:"id"`
+		Primary bool   `json:"primary"`
+	}
 
-type curseforgeManifestMod struct {
-	ProjectID int  `json:"projectID"`
-	FileID    int  `json:"fileID"`
-	Required  bool `json:"required"`
-}
+	curseforgeManifestMod struct {
+		ProjectID int  `json:"projectID"`
+		FileID    int  `json:"fileID"`
+		Required  bool `json:"required"`
+	}
+
+	manifestModRef struct {
+		Key       string
+		Name      string
+		Version   string
+		ProjectID int
+		FileID    int
+	}
+)
 
 const noSkippedClientMods = 0
 
@@ -61,14 +71,14 @@ var errUnrepresentableClientMods = errors.New("client mod(s) cannot be represent
 // shared mods must all have a CurseForge modId and fileId. Server mods are
 // excluded. The artifact contains manifest.json, modlist.html, and optional
 // config and resourcepack overrides, but never bundled mod jars.
-func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion string, force bool) (string, error) {
+func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion string, force bool) (artifactPath string, retErr error) {
 	if spec == nil {
-		return "", fmt.Errorf("spec is nil")
+		return "", errSpecIsNil
 	}
 	if lock == nil {
-		return "", fmt.Errorf("lock is nil")
+		return "", errLockIsNil
 	}
-	if err := ValidateBuildLock(spec, lock, "client"); err != nil {
+	if err := ValidateBuildLock(spec, lock, domain.ScopeClient); err != nil {
 		return "", err
 	}
 	loader, loaderVer := loaderFromLock(lock)
@@ -81,31 +91,17 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 		RootDir:       ".",
 	}
 	out := bc.zipPath("cf")
-	if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(out), 0o750); err != nil {
 		return "", err
 	}
 	if !force {
 		if _, err := os.Stat(out); err == nil {
-			return "", fmt.Errorf("artifact already exists at %s (use --force to overwrite)", out)
+			return "", fmt.Errorf("%w%s (use --force to overwrite)", errArtifactAlreadyExistsAt, out)
 		}
 	}
 
-	manifest, manifestMods, skipped := bc.buildCurseForgeManifest()
-	if len(manifestMods) == 0 {
-		return "", fmt.Errorf("build cf: no curseforge-sourced mods in lock (skipped %d non-cf or modid-less entries)", len(skipped))
-	}
-	if len(skipped) > noSkippedClientMods {
-		return "", fmt.Errorf("build cf: %w: %s\nhint: use --build-type all or lock every client mod to a CurseForge modId/fileId", errUnrepresentableClientMods, strings.Join(skipped, ", "))
-	}
-	modFiles := make(map[string]string)
-	for _, key := range bc.modsForTarget("client") {
-		jarPath, err := bc.resolveModJar(key, bc.Lock.Mods[key])
-		if err != nil {
-			return "", fmt.Errorf("build cf: resolve mod %s: %w", key, err)
-		}
-		modFiles[key] = jarPath
-	}
-	if err := validateModFiles(bc, modFiles); err != nil {
+	manifest, manifestMods, err := bc.prepareCurseForgeMods()
+	if err != nil {
 		return "", err
 	}
 
@@ -113,23 +109,35 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	complete := false
+	w := zip.NewWriter(f)
 	defer func() {
-		if !complete {
-			_ = os.Remove(out)
+		if closeErr := w.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("finish CurseForge zip: %w", closeErr))
+		}
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close CurseForge zip: %w", closeErr))
+		}
+		if retErr != nil {
+			artifactPath = ""
+			if removeErr := os.Remove(out); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				retErr = errors.Join(retErr, fmt.Errorf("remove incomplete CurseForge zip: %w", removeErr))
+			}
 		}
 	}()
-	w := zip.NewWriter(f)
-	defer w.Close()
+	if err := bc.writeCurseForgeContents(w, manifest, manifestMods); err != nil {
+		return "", err
+	}
+	return out, nil
+}
 
+func (bc *buildContext) writeCurseForgeContents(w *zip.Writer, manifest curseforgeManifest, manifestMods []manifestModRef) error {
 	// manifest.json
 	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("build cf: marshal manifest: %w", err)
+		return fmt.Errorf("build cf: marshal manifest: %w", err)
 	}
 	if err := writeZipEntry(w, "manifest.json", manifestJSON); err != nil {
-		return "", err
+		return err
 	}
 
 	sort.SliceStable(manifestMods, func(i, j int) bool {
@@ -139,19 +147,36 @@ func BuildArtifactCF(spec *domain.PackSpec, lock *domain.PackLock, mcVersion str
 	// modlist.html
 	modlistHTML := renderCurseForgeModlistHTML(manifest, manifestMods)
 	if err := writeZipEntry(w, "modlist.html", []byte(modlistHTML)); err != nil {
-		return "", err
+		return err
 	}
 
 	// Optional project config and resource packs are copied into overrides/.
 	if err := addDirToZip(w, filepath.Join(bc.RootDir, "config"), "overrides/config"); err != nil {
-		return "", err
+		return err
 	}
-	if err := addDirToZip(w, filepath.Join(bc.RootDir, "resourcepacks"), "overrides/resourcepacks"); err != nil {
-		return "", err
-	}
+	return addDirToZip(w, filepath.Join(bc.RootDir, "resourcepacks"), "overrides/resourcepacks")
+}
 
-	complete = true
-	return out, nil
+func (bc *buildContext) prepareCurseForgeMods() (curseforgeManifest, []manifestModRef, error) {
+	manifest, manifestMods, skipped := bc.buildCurseForgeManifest()
+	if len(manifestMods) == 0 {
+		return curseforgeManifest{}, nil, fmt.Errorf("%w%d non-cf or modid-less entries)", errBuildCFNoCurseforgeSourcedMods, len(skipped))
+	}
+	if len(skipped) > noSkippedClientMods {
+		return curseforgeManifest{}, nil, fmt.Errorf("build cf: %w: %s\nhint: use --build-type all or lock every client mod to a CurseForge modId/fileId", errUnrepresentableClientMods, strings.Join(skipped, ", "))
+	}
+	modFiles := make(map[string]string)
+	for _, key := range bc.modsForTarget(domain.ScopeClient) {
+		jarPath, err := bc.resolveModJar(key, bc.Lock.Mods[key])
+		if err != nil {
+			return curseforgeManifest{}, nil, fmt.Errorf("build cf: resolve mod %s: %w", key, err)
+		}
+		modFiles[key] = jarPath
+	}
+	if err := validateModFiles(bc, modFiles); err != nil {
+		return curseforgeManifest{}, nil, err
+	}
+	return manifest, manifestMods, nil
 }
 
 // buildCurseForgeManifest assembles the manifest payload and the list of
@@ -219,14 +244,6 @@ func (bc *buildContext) buildCurseForgeManifest() (curseforgeManifest, []manifes
 	return m, refs, skipped
 }
 
-type manifestModRef struct {
-	Key       string
-	Name      string
-	Version   string
-	ProjectID int
-	FileID    int
-}
-
 // renderCurseForgeModlistHTML summarizes the mods listed in the manifest.
 func renderCurseForgeModlistHTML(m curseforgeManifest, refs []manifestModRef) string {
 	var buf bytes.Buffer
@@ -280,14 +297,14 @@ func sortedLockKeys(mods map[string]domain.LockedMod) []string {
 }
 
 // writeZipEntry writes a single in-memory byte slice into the zip under the
-// given entry name. Centralised so the cf layout and the default layout
-// share one path for "synthesised file" entries (manifest.json, modlist.html).
+// given entry name. Centralized so the cf layout and the default layout
+// share one path for "synthesized file" entries (manifest.json, modlist.html).
 func writeZipEntry(w *zip.Writer, name string, data []byte) error {
 	h := &zip.FileHeader{
 		Name:   name,
 		Method: zip.Deflate,
 	}
-	h.SetMode(0644)
+	h.SetMode(0o644)
 	wr, err := w.CreateHeader(h)
 	if err != nil {
 		return err

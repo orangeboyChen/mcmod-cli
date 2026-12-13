@@ -1,5 +1,5 @@
 // File: internal/domain/common_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/domain/common.go (constants, BuildTarget, EntrySpec, LoaderEntry).
 
 package domain
@@ -7,46 +7,46 @@ package domain
 import (
 	"encoding/json"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-var _ = Describe("Common constants and value types", func() {
-	It("Source type constants have the expected values", func() {
-		Expect(SourceCurseForge).To(Equal("curseforge"))
-		Expect(SourceGitHubRelease).To(Equal("github-release"))
-		Expect(SourceGit).To(Equal("git"))
-		Expect(SourceLocal).To(Equal("local"))
-		Expect(SourceURL).To(Equal("url"))
+var _ = ginkgo.Describe("Common constants and value types", func() {
+	ginkgo.It("Source type constants have the expected values", func() {
+		gomega.Expect(SourceCurseForge).To(gomega.Equal("curseforge"))
+		gomega.Expect(SourceGitHubRelease).To(gomega.Equal("github-release"))
+		gomega.Expect(SourceGit).To(gomega.Equal("git"))
+		gomega.Expect(SourceLocal).To(gomega.Equal("local"))
+		gomega.Expect(SourceURL).To(gomega.Equal("url"))
 	})
 
-	It("Scope constants have the expected values", func() {
-		Expect(ScopeShared).To(Equal("shared"))
-		Expect(ScopeClient).To(Equal("client"))
-		Expect(ScopeServer).To(Equal("server"))
+	ginkgo.It("Scope constants have the expected values", func() {
+		gomega.Expect(ScopeShared).To(gomega.Equal("shared"))
+		gomega.Expect(ScopeClient).To(gomega.Equal("client"))
+		gomega.Expect(ScopeServer).To(gomega.Equal("server"))
 	})
 
-	It("Build target constants have the expected values", func() {
-		Expect(TargetClient).To(Equal("client"))
-		Expect(TargetServer).To(Equal("server"))
-		Expect(TargetBoth).To(Equal("both"))
+	ginkgo.It("Build target constants have the expected values", func() {
+		gomega.Expect(TargetClient).To(gomega.Equal("client"))
+		gomega.Expect(TargetServer).To(gomega.Equal("server"))
+		gomega.Expect(TargetBoth).To(gomega.Equal("both"))
 	})
 
-	It("Version constant is non-empty", func() {
-		Expect(Version).NotTo(BeEmpty())
+	ginkgo.It("Version constant is non-empty", func() {
+		gomega.Expect(Version).NotTo(gomega.BeEmpty())
 	})
 
-	It("BuildTarget is a string-typed alias", func() {
+	ginkgo.It("BuildTarget is a string-typed alias", func() {
 		var t BuildTarget = "client"
-		Expect(string(t)).To(Equal("client"))
+		gomega.Expect(string(t)).To(gomega.Equal("client"))
 	})
 
-	It("EntrySpec JSON round-trip preserves target", func() {
+	ginkgo.It("EntrySpec JSON round-trip preserves target", func() {
 		e := EntrySpec{Name: "main", ArtifactName: "mod.jar", Target: TargetClient}
 		data, err := json.Marshal(e)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		var got EntrySpec
-		Expect(json.Unmarshal(data, &got)).To(Succeed())
-		Expect(got).To(Equal(e))
+		gomega.Expect(json.Unmarshal(data, &got)).To(gomega.Succeed())
+		gomega.Expect(got).To(gomega.Equal(e))
 	})
 })

@@ -2,48 +2,64 @@
 // Created: 2026-06-20
 // Description: Shared constants and small value types for the domain package.
 
+// Package domain defines pack specifications, locks, and validation.
 package domain
 
-// Version is the mcmod CLI release version. It is the single source of
-// truth printed by `mcmod version` and consumed by release tooling.
-const Version = "0.1.0"
+type (
 
-// Source type constants used by ModSource.Type and LockedSource.Type.
+	// Version is the mcmod CLI release version. It is the single source of
+	// truth printed by `mcmod version` and consumed by release tooling.
+
+	// Source type constants used by ModSource.Type and LockedSource.Type.
+
+	// Scope constants used by ModSpec.Scope and LockedMod.Scope.
+
+	// Build target constants used by EntrySpec.Target, BuildTarget, and release
+	// artifact routing.
+
+	// BuildTarget represents a build target type.
+	BuildTarget string
+
+	// EntrySpec represents an entry configuration.
+	EntrySpec struct {
+		Name         string      `json:"name"`
+		ArtifactName string      `json:"artifactName,omitempty"`
+		Target       BuildTarget `json:"target,omitempty"`
+	}
+
+	// LoaderEntry holds a parsed loader name and version.
+	LoaderEntry struct {
+		Name    string
+		Version string
+	}
+)
+
 const (
-	SourceCurseForge    = "curseforge"
+	// Version is the mcmod CLI release version.
+	Version = "0.1.0"
+
+	// SourceCurseForge and its peers name supported mod source types.
+	SourceCurseForge = "curseforge"
+	// SourceGitHubRelease identifies GitHub release assets.
 	SourceGitHubRelease = "github-release"
-	SourceGit           = "git"
-	SourceLocal         = "local"
-	SourceURL           = "url"
-)
+	// SourceGit identifies nested Git packspecs.
+	SourceGit = "git"
+	// SourceLocal identifies a local jar.
+	SourceLocal = "local"
+	// SourceURL identifies a direct download URL.
+	SourceURL = "url"
 
-// Scope constants used by ModSpec.Scope and LockedMod.Scope.
-const (
+	// ScopeShared and its peers name supported mod scopes.
 	ScopeShared = "shared"
+	// ScopeClient includes a mod only in client builds.
 	ScopeClient = "client"
+	// ScopeServer includes a mod only in server builds.
 	ScopeServer = "server"
-)
 
-// Build target constants used by EntrySpec.Target, BuildTarget, and release
-// artifact routing.
-const (
+	// TargetClient and its peers name supported build targets.
 	TargetClient = "client"
+	// TargetServer builds a server artifact.
 	TargetServer = "server"
-	TargetBoth   = "both"
+	// TargetBoth builds client and server artifacts.
+	TargetBoth = "both"
 )
-
-// BuildTarget represents a build target type.
-type BuildTarget string
-
-// EntrySpec represents an entry configuration.
-type EntrySpec struct {
-	Name         string      `json:"name"`
-	ArtifactName string      `json:"artifactName,omitempty"`
-	Target       BuildTarget `json:"target,omitempty"`
-}
-
-// LoaderEntry holds a parsed loader name and version.
-type LoaderEntry struct {
-	Name    string
-	Version string
-}

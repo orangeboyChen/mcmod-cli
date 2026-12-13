@@ -5,7 +5,7 @@
 package metadata
 
 // SourceIdentity returns a source-level identity string.
-func SourceIdentity(srcType string, id string) string {
+func SourceIdentity(srcType, id string) string {
 	switch srcType {
 	case "curseforge":
 		return "curseforge:" + id

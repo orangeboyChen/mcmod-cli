@@ -5,6 +5,13 @@ CurseForge resolves a query or slug to a file for the requested Minecraft
 version and loader. GitHub releases resolve a tag and asset pattern. Local
 resolves a project-relative jar path. URL uses an explicit download URL.
 
+For a CurseForge query, candidates are ranked by normalized exact name or
+slug, then slug prefix, then substring. The highest-ranked candidate is
+selected regardless of its position in the API response. Equal top-ranked
+candidates produce a multiple-match error. For example, run
+`mcmod lock 1.21.1 neoforge` after adding a CurseForge query to
+`packspec.json`; a later exact match wins over an earlier substring match.
+
 Git sources point to a GitHub repository containing `packspec.json` at its
 root on `main` or `master`. `mcmod lock` reads, filters, and recursively
 expands that file. The repository itself is never treated as a jar.

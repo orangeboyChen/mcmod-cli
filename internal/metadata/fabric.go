@@ -1,12 +1,14 @@
 // File: internal/metadata/fabric.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Fabric jar metadata reader (fabric.mod.json).
 
+// Package metadata reads mod metadata from JAR files.
 package metadata
 
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -22,7 +24,7 @@ type FabricMod struct {
 // ParseFabricDepends parses Fabric depends into DepInfo list.
 func ParseFabricDepends(raw json.RawMessage) []DepInfo {
 	var result []DepInfo
-	var deps map[string]interface{}
+	var deps map[string]any
 	if err := json.Unmarshal(raw, &deps); err != nil {
 		return result
 	}
@@ -42,42 +44,51 @@ func ParseFabricDepends(raw json.RawMessage) []DepInfo {
 }
 
 // ReadFabricMetadata reads mod info from fabric.mod.json in a jar.
-func ReadFabricMetadata(jarPath string) (*ModInfo, error) {
+func ReadFabricMetadata(jarPath string) (result *ModInfo, retErr error) {
 	r, err := zip.OpenReader(jarPath)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close fabric jar: %w", err))
+		}
+	}()
 
-	var info ModInfo
-	for _, f := range r.File {
-		if f.Name != "fabric.mod.json" {
+	for _, file := range r.File {
+		if file.Name != "fabric.mod.json" {
 			continue
 		}
-		data, err := readZipEntry(f)
+		data, err := readZipEntry(file)
 		if err != nil {
 			continue
 		}
-
-		var mod FabricMod
-		mod.Raw = make(map[string]json.RawMessage)
-		if err := json.Unmarshal(data, &mod.Raw); err != nil {
-			continue
+		info, err := decodeFabricMod(data)
+		if err == nil {
+			return info, nil
 		}
-		if id, ok := mod.Raw["id"]; ok {
-			json.Unmarshal(id, &mod.ID)
-		}
-		if ver, ok := mod.Raw["version"]; ok {
-			json.Unmarshal(ver, &mod.Version)
-		}
-		if deps, ok := mod.Raw["depends"]; ok {
-			mod.Dependencies = deps
-			info.Dependencies = ParseFabricDepends(deps)
-		}
-		info.ModID = mod.ID
-		info.Version = mod.Version
-		break
 	}
+	return &ModInfo{}, nil
+}
 
+func decodeFabricMod(data []byte) (*ModInfo, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("decode fabric metadata: %w", err)
+	}
+	var info ModInfo
+	if id, ok := fields["id"]; ok {
+		if err := json.Unmarshal(id, &info.ModID); err != nil {
+			return nil, fmt.Errorf("decode fabric mod id: %w", err)
+		}
+	}
+	if version, ok := fields["version"]; ok {
+		if err := json.Unmarshal(version, &info.Version); err != nil {
+			return nil, fmt.Errorf("decode fabric version: %w", err)
+		}
+	}
+	if dependencies, ok := fields["depends"]; ok {
+		info.Dependencies = ParseFabricDepends(dependencies)
+	}
 	return &info, nil
 }

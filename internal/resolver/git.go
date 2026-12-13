@@ -15,7 +15,7 @@ import (
 )
 
 // ResolveGitPackage reads the root packspec.json from a GitHub repository.
-func ResolveGitPackage(repo, mcVersion, loader string) (*domain.PackSpec, error) {
+func ResolveGitPackage(repo, _, _ string) (*domain.PackSpec, error) {
 	for _, branch := range []string{"main", "master"} {
 		url := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/packspec.json", repo, branch)
 		resp, _, err := netutil.GetWithRetry(http.DefaultClient, url, netutil.DefaultRetry)
@@ -23,22 +23,28 @@ func ResolveGitPackage(repo, mcVersion, loader string) (*domain.PackSpec, error)
 			continue
 		}
 		if resp.StatusCode != 200 {
-			resp.Body.Close()
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				netutil.Logf("close HTTP response: %v", closeErr)
+			}
 			continue
 		}
 
 		var spec domain.PackSpec
 		if err := json.NewDecoder(resp.Body).Decode(&spec); err != nil {
-			resp.Body.Close()
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				netutil.Logf("close HTTP response: %v", closeErr)
+			}
 			continue
 		}
-		resp.Body.Close()
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
 		if err := domain.ValidateSpec(spec); err != nil {
 			return nil, fmt.Errorf("git: invalid packspec.json from %s: %w", repo, err)
 		}
 		return &spec, nil
 	}
-	return nil, fmt.Errorf("git: failed to read packspec.json from %s", repo)
+	return nil, fmt.Errorf("%w%s", errGitFailedToReadPackspecJSON, repo)
 }
 
 // ExpandGitDependencies expands git-backed packspec entries into a flat mod
@@ -47,7 +53,7 @@ func ResolveGitPackage(repo, mcVersion, loader string) (*domain.PackSpec, error)
 // prefixed with the normalized repository path.
 func ExpandGitDependencies(spec *domain.PackSpec, mcVersion, loader string) (map[string]domain.ModSpec, error) {
 	if spec == nil {
-		return nil, fmt.Errorf("git: packspec is nil")
+		return nil, errGitPackspecIsNil
 	}
 	result := make(map[string]domain.ModSpec)
 	for key, mod := range collectMods(*spec) {
@@ -68,17 +74,17 @@ func expandGitMod(result map[string]domain.ModSpec, key string, mod domain.ModSp
 			finalKey = prefix + "-" + domain.NormalizeModKey(key)
 		}
 		if _, exists := result[finalKey]; exists {
-			return fmt.Errorf("git: duplicate expanded mod key %q", finalKey)
+			return fmt.Errorf("%w%q", errGitDuplicateExpandedModKey, finalKey)
 		}
 		result[finalKey] = mod
 		return nil
 	}
 	if mod.Source.Repo == "" {
-		return fmt.Errorf("git: mod %q has empty repository", key)
+		return fmt.Errorf("%w%q has empty repository", errGitMod, key)
 	}
 	repoID := canonicalRepoID(mod.Source.Repo)
 	if stack[repoID] {
-		return fmt.Errorf("git: recursive packspec cycle detected at %s", mod.Source.Repo)
+		return fmt.Errorf("%w%s", errGitRecursivePackspecCycleDetectedAt, mod.Source.Repo)
 	}
 	stack[repoID] = true
 	defer delete(stack, repoID)
@@ -88,7 +94,7 @@ func expandGitMod(result map[string]domain.ModSpec, key string, mod domain.ModSp
 		return fmt.Errorf("git: expand %s: %w", mod.Source.Repo, err)
 	}
 	if len(childSpec.LoaderName) > 0 && !loaderMatches(childSpec.LoaderName, loader) {
-		return fmt.Errorf("git: packspec %s does not support loader %q", mod.Source.Repo, loader)
+		return fmt.Errorf("%w%s does not support loader %q", errGitPackspec, mod.Source.Repo, loader)
 	}
 	repoPrefix := domain.NormalizeModKey(strings.ReplaceAll(repoID, "/", "-"))
 	if prefix != "" {

@@ -5,11 +5,25 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
+)
+
+var (
+	errLockIsNil                              = errors.New("lock is nil")
+	errSpecIsNil                              = errors.New("spec is nil")
+	errArtifactAlreadyExistsAt                = errors.New("artifact already exists at ")
+	errBuildCFNoCurseforgeSourcedMods         = errors.New("build cf: no curseforge-sourced mods in lock (skipped ")
+	errBuildDependencyLockIsIncompleteMissing = errors.New("build: dependency lock is incomplete; missing mod(s): ")
+	errBuildModValidationFailed               = errors.New("build: mod validation failed")
+	errMod                                    = errors.New("mod ")
+	errNoModJarsResolvedForTarget             = errors.New("no mod jars resolved for target ")
+	errNoModsForTarget                        = errors.New("no mods for target ")
+	errUnsupportedBuildTarget                 = errors.New("unsupported build target ")
 )
 
 // buildContext carries resolved information for one (mc, loader) build run.
@@ -42,14 +56,14 @@ func BuildArtifactAndReturnPath(spec *domain.PackSpec, lock *domain.PackLock, mc
 		LoaderVersion: loaderVer,
 		RootDir:       ".",
 	}
-	if target == "both" || target == "" {
-		if err := buildOneArtifactWith(spec, lock, mcVersion, "client", force); err != nil {
+	if target == domain.TargetBoth || target == "" {
+		if err := buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeClient, force); err != nil {
 			return "", err
 		}
-		if err := buildOneArtifactWith(spec, lock, mcVersion, "server", force); err != nil {
+		if err := buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeServer, force); err != nil {
 			return "", err
 		}
-		return bc.zipPath("both"), nil
+		return bc.zipPath(domain.TargetBoth), nil
 	}
 	if err := buildOneArtifactWith(spec, lock, mcVersion, target, force); err != nil {
 		return "", err
@@ -61,16 +75,16 @@ func BuildArtifactAndReturnPath(spec *domain.PackSpec, lock *domain.PackLock, mc
 // existing artifacts when force is true.
 func BuildArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, target string, force bool) error {
 	if spec == nil {
-		return fmt.Errorf("spec is nil")
+		return errSpecIsNil
 	}
 	if lock == nil {
-		return fmt.Errorf("lock is nil")
+		return errLockIsNil
 	}
-	if target == "both" || target == "" {
-		if err := buildOneArtifactWith(spec, lock, mcVersion, "client", force); err != nil {
+	if target == domain.TargetBoth || target == "" {
+		if err := buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeClient, force); err != nil {
 			return err
 		}
-		return buildOneArtifactWith(spec, lock, mcVersion, "server", force)
+		return buildOneArtifactWith(spec, lock, mcVersion, domain.ScopeServer, force)
 	}
 	return buildOneArtifactWith(spec, lock, mcVersion, target, force)
 }
@@ -79,20 +93,20 @@ func BuildArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, 
 // entry in the dependency lock before any artifact is written.
 func ValidateBuildLock(spec *domain.PackSpec, lock *domain.PackLock, target string) error {
 	if spec == nil {
-		return fmt.Errorf("spec is nil")
+		return errSpecIsNil
 	}
 	if lock == nil {
-		return fmt.Errorf("lock is nil")
+		return errLockIsNil
 	}
 	missing := make([]string, 0)
 	for key, mod := range spec.Mods {
 		if len(mod.Loader) > 0 && !containsLoader(mod.Loader, lock.Loader) {
 			continue
 		}
-		if target == "client" && mod.Scope == domain.ScopeServer {
+		if target == domain.ScopeClient && mod.Scope == domain.ScopeServer {
 			continue
 		}
-		if target == "server" && mod.Scope == domain.ScopeClient {
+		if target == domain.ScopeServer && mod.Scope == domain.ScopeClient {
 			continue
 		}
 		if _, ok := lock.Mods[key]; !ok {
@@ -101,7 +115,7 @@ func ValidateBuildLock(spec *domain.PackSpec, lock *domain.PackLock, target stri
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return fmt.Errorf("build: dependency lock is incomplete; missing mod(s): %s\nhint: run `mcmod lock %s %s` before building", strings.Join(missing, ", "), lock.MinecraftVersion, lock.Loader)
+		return fmt.Errorf("%w%s\nhint: run `mcmod lock %s %s` before building", errBuildDependencyLockIsIncompleteMissing, strings.Join(missing, ", "), lock.MinecraftVersion, lock.Loader)
 	}
 	return nil
 }
@@ -123,8 +137,8 @@ func buildOneArtifact(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, t
 // buildOneArtifactWith creates a single zip for the given target, optionally
 // allowing overwrite of an existing artifact when force is true.
 func buildOneArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersion, target string, force bool) error {
-	if target != "client" && target != "server" {
-		return fmt.Errorf("unsupported build target %q (want client, server, or both)", target)
+	if target != domain.ScopeClient && target != domain.ScopeServer {
+		return fmt.Errorf("%w%q (want client, server, or both)", errUnsupportedBuildTarget, target)
 	}
 	if err := ValidateBuildLock(spec, lock, target); err != nil {
 		return err
@@ -140,13 +154,13 @@ func buildOneArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersio
 	}
 	keys := bc.modsForTarget(target)
 	if len(keys) == 0 {
-		return fmt.Errorf("no mods for target %s", target)
+		return fmt.Errorf("%w%s", errNoModsForTarget, target)
 	}
 	modFiles := make(map[string]string)
 	for _, key := range keys {
 		locked, ok := lock.Mods[key]
 		if !ok {
-			return fmt.Errorf("mod %s missing from lock", key)
+			return fmt.Errorf("%w%s missing from lock", errMod, key)
 		}
 		jarPath, err := bc.resolveModJar(key, locked)
 		if err != nil {
@@ -155,13 +169,10 @@ func buildOneArtifactWith(spec *domain.PackSpec, lock *domain.PackLock, mcVersio
 		modFiles[key] = jarPath
 	}
 	if len(modFiles) == 0 {
-		return fmt.Errorf("no mod jars resolved for target %s", target)
+		return fmt.Errorf("%w%s", errNoModJarsResolvedForTarget, target)
 	}
 	out := bc.zipPath(target)
-	if err := bc.buildZipWith(target, out, modFiles, force); err != nil {
-		return err
-	}
-	return nil
+	return bc.buildZipWith(target, out, modFiles, force)
 }
 
 // BuildClientServerBuild processes the full build pipeline for all loaders.
@@ -172,10 +183,10 @@ func BuildClientServerBuild(spec *domain.PackSpec, mcVersion string) error {
 		if err != nil {
 			return fmt.Errorf("load lock for %s: %w", loader, err)
 		}
-		if err := BuildArtifact(spec, lock, mcVersion, "client"); err != nil {
+		if err := BuildArtifact(spec, lock, mcVersion, domain.ScopeClient); err != nil {
 			return fmt.Errorf("build client %s: %w", loader, err)
 		}
-		if err := BuildArtifact(spec, lock, mcVersion, "server"); err != nil {
+		if err := BuildArtifact(spec, lock, mcVersion, domain.ScopeServer); err != nil {
 			return fmt.Errorf("build server %s: %w", loader, err)
 		}
 	}
@@ -183,7 +194,7 @@ func BuildClientServerBuild(spec *domain.PackSpec, mcVersion string) error {
 }
 
 // loaderFromLock returns the loader name and version for a PackLock.
-func loaderFromLock(lock *domain.PackLock) (string, string) {
+func loaderFromLock(lock *domain.PackLock) (loader, loaderVersion string) {
 	if lock == nil {
 		return "", ""
 	}

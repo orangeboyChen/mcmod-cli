@@ -8,20 +8,21 @@ import (
 	"os"
 	"path/filepath"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
-var _ = Describe("Service resolveModJar", func() {
-	It("resolves local mod by spec path", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.WriteFile(filepath.Join(dir, "local.jar"), []byte("data"), 0644)
+var _ = ginkgo.Describe("Service resolveModJar", func() {
+	ginkgo.It("resolves local mod by spec path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr21 := os.Getwd()
+		gomega.Expect(getwdErr21).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "local.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		spec := &domain.PackSpec{
 			PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1",
 			LoaderName: []string{"neoforge:1.0"},
@@ -37,17 +38,18 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Spec: spec, Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("local.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("local.jar"))
 	})
 
-	It("resolves local mod by cache fallback when path empty", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "local"), 0755)
-		os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "local", "fb.jar"), []byte("data"), 0644)
+	ginkgo.It("resolves local mod by cache fallback when path empty", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr46 := os.Getwd()
+		gomega.Expect(getwdErr46).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "local"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "local", "fb.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -56,16 +58,17 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("fb.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("fb.jar"))
 	})
 
-	It("resolves local mod via project root fallback", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.WriteFile(filepath.Join(dir, "root.jar"), []byte("data"), 0644)
+	ginkgo.It("resolves local mod via project root fallback", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr65 := os.Getwd()
+		gomega.Expect(getwdErr65).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "root.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -74,15 +77,16 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("root.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("root.jar"))
 	})
 
-	It("local with missing path and missing file errors", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
+	ginkgo.It("local with missing path and missing file errors", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr83 := os.Getwd()
+		gomega.Expect(getwdErr83).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -91,15 +95,16 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		_, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("resolves local mod path with {mcVersion}/{loader} placeholders", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.WriteFile(filepath.Join(dir, "1.21.1-neoforge.jar"), []byte("data"), 0644)
+	ginkgo.It("resolves local mod path with {mcVersion}/{loader} placeholders", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr99 := os.Getwd()
+		gomega.Expect(getwdErr99).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "1.21.1-neoforge.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		spec := &domain.PackSpec{
 			PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1",
 			LoaderName: []string{"neoforge:1.0"},
@@ -115,11 +120,11 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Spec: spec, Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("1.21.1-neoforge.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("1.21.1-neoforge.jar"))
 	})
 
-	It("curseforge source missing modId errors", func() {
+	ginkgo.It("curseforge source missing modId errors", func() {
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -128,16 +133,17 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		_, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("curseforge source with cache hit resolves path", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "curseforge", "123", "456"), 0755)
-		os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "curseforge", "123", "456", "mod.jar"), []byte("data"), 0644)
+	ginkgo.It("curseforge source with cache hit resolves path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr136 := os.Getwd()
+		gomega.Expect(getwdErr136).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "curseforge", "123", "456"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "curseforge", "123", "456", "mod.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -146,11 +152,11 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("mod.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("mod.jar"))
 	})
 
-	It("github-release source missing fields errors", func() {
+	ginkgo.It("github-release source missing fields errors", func() {
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -159,16 +165,17 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		_, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("github-release source with cache hit resolves path", func() {
-		dir := GinkgoT().TempDir()
-		orig, _ := os.Getwd()
-		defer os.Chdir(orig)
-		os.Chdir(dir)
-		os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "github-release", "o", "r", "v1"), 0755)
-		os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "github-release", "o", "r", "v1", "asset.jar"), []byte("data"), 0644)
+	ginkgo.It("github-release source with cache hit resolves path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		orig, getwdErr167 := os.Getwd()
+		gomega.Expect(getwdErr167).To(gomega.Succeed())
+		defer func() { gomega.Expect(os.Chdir(orig)).To(gomega.Succeed()) }()
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Join(dir, ".mcmod", "cache", "github-release", "o", "r", "v1"), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, ".mcmod", "cache", "github-release", "o", "r", "v1", "asset.jar"), []byte("data"), 0o600)).To(gomega.Succeed())
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -177,11 +184,11 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		p, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p).To(ContainSubstring("asset.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(p).To(gomega.ContainSubstring("asset.jar"))
 	})
 
-	It("unsupported source type errors", func() {
+	ginkgo.It("unsupported source type errors", func() {
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
 			Mods: map[string]domain.LockedMod{
@@ -190,12 +197,12 @@ var _ = Describe("Service resolveModJar", func() {
 		}
 		bc := &buildContext{Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0", RootDir: "."}
 		_, err := bc.resolveModJar("a", lock.Mods["a"])
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
-var _ = Describe("Service build_service modsForTarget", func() {
-	It("splits shared/client/server scopes", func() {
+var _ = ginkgo.Describe("Service build_service modsForTarget", func() {
+	ginkgo.It("splits shared/client/server scopes", func() {
 		bc := &buildContext{
 			Lock: &domain.PackLock{Mods: map[string]domain.LockedMod{
 				"s":  {Scope: "shared"},
@@ -205,81 +212,83 @@ var _ = Describe("Service build_service modsForTarget", func() {
 			}},
 		}
 		client := bc.modsForTarget("client")
-		Expect(client).To(ContainElement("s"))
-		Expect(client).To(ContainElement("c"))
-		Expect(client).To(ContainElement("x"))
-		Expect(client).NotTo(ContainElement("sv"))
+		gomega.Expect(client).To(gomega.ContainElement("s"))
+		gomega.Expect(client).To(gomega.ContainElement("c"))
+		gomega.Expect(client).To(gomega.ContainElement("x"))
+		gomega.Expect(client).NotTo(gomega.ContainElement("sv"))
 		server := bc.modsForTarget("server")
-		Expect(server).To(ContainElement("s"))
-		Expect(server).To(ContainElement("sv"))
-		Expect(server).To(ContainElement("x"))
-		Expect(server).NotTo(ContainElement("c"))
+		gomega.Expect(server).To(gomega.ContainElement("s"))
+		gomega.Expect(server).To(gomega.ContainElement("sv"))
+		gomega.Expect(server).To(gomega.ContainElement("x"))
+		gomega.Expect(server).NotTo(gomega.ContainElement("c"))
 	})
 })
 
-var _ = Describe("populateCache", func() {
-	It("is a no-op for local sources (no network call)", func() {
-		dir := GinkgoT().TempDir()
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+var _ = ginkgo.Describe("populateCache", func() {
+	ginkgo.It("is a no-op for local sources (no network call)", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		wd, getwdErr223 := os.Getwd()
+		gomega.Expect(getwdErr223).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreServiceDir(wd) })
 
 		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
 		jar := filepath.Join(dir, "mod.jar")
-		Expect(os.WriteFile(jar, []byte("x"), 0644)).To(Succeed())
+		gomega.Expect(os.WriteFile(jar, []byte("x"), 0o644)).To(gomega.Succeed())
 
 		src := &domain.LockedSource{Type: "local", Path: jar, FileName: "mod.jar"}
-		Expect(bc.populateCache("local-mod", src)).To(Succeed())
+		gomega.Expect(bc.populateCache("local-mod", src)).To(gomega.Succeed())
 	})
 
-	It("finds a previously downloaded jar in the URL cache", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("finds a previously downloaded jar in the URL cache", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		address := "https://example.org/mod.jar?version=1"
 		cachePath := filepath.Join(dir, cache.URLPath(address, "mod.jar"))
-		Expect(os.MkdirAll(filepath.Dir(cachePath), 0o750)).To(Succeed())
-		Expect(os.WriteFile(cachePath, []byte("jar"), 0o600)).To(Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Dir(cachePath), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(cachePath, []byte("jar"), 0o600)).To(gomega.Succeed())
 		context := &buildContext{RootDir: dir}
 		resolved, err := context.resolveModJar("mod", domain.LockedMod{Source: domain.LockedSource{Type: domain.SourceURL, URL: address, FileName: "mod.jar"}})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(resolved).To(Equal(cachePath))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resolved).To(gomega.Equal(cachePath))
 	})
 })
 
-var _ = Describe("resolveModJar local error paths", func() {
-	It("returns an error for a local mod with no path", func() {
-		dir := GinkgoT().TempDir()
+var _ = ginkgo.Describe("resolveModJar local error paths", func() {
+	ginkgo.It("returns an error for a local mod with no path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
 		_, err := bc.resolveModJar("a", domain.LockedMod{Source: domain.LockedSource{Type: "local", FileName: "a.jar"}})
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("returns an error when the local file is missing", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("returns an error when the local file is missing", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
 		_, err := bc.resolveModJar("a", domain.LockedMod{Source: domain.LockedSource{Type: "local", Path: "/no/such/m.jar", FileName: "m.jar"}})
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("returns an error for a curseforge source missing modId/fileId/fileName", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("returns an error for a curseforge source missing modId/fileId/fileName", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
 		_, err := bc.resolveModJar("a", domain.LockedMod{Source: domain.LockedSource{Type: "curseforge"}})
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
-var _ = Describe("populateCache non-local error path", func() {
-	It("returns an error for a remote source that cannot be downloaded", func() {
-		dir := GinkgoT().TempDir()
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chdir(wd) })
+var _ = ginkgo.Describe("populateCache non-local error path", func() {
+	ginkgo.It("returns an error for a remote source that cannot be downloaded", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		wd, getwdErr274 := os.Getwd()
+		gomega.Expect(getwdErr274).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreServiceDir(wd) })
 
 		bc := &buildContext{RootDir: dir, Loader: "neoforge", McVersion: "1.21.1"}
 		// URL pointing at an unresolvable host; populateCache will call
 		// downloader.Download which will fail to reach it.
 		src := &domain.LockedSource{Type: "github-release", URL: "https://127.0.0.1:1/x.jar", FileName: "x.jar", Repo: "o/r", Tag: "v1", AssetName: "x.jar"}
 		err := bc.populateCache("github-mod", src)
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })

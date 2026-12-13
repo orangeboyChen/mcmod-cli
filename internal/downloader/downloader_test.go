@@ -6,14 +6,16 @@ package downloader
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"testing/iotest"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
@@ -44,122 +46,198 @@ func (t redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return t.base.RoundTrip(cloned)
 }
 
-var _ = Describe("Download", func() {
-	It("local type with path is a no-op", func() {
-		Expect(Download(&domain.LockedSource{Type: "local", Path: "./x.jar", FileName: "x.jar"}, "")).To(Succeed())
+var _ = ginkgo.Describe("Download", func() {
+	ginkgo.It("local type with path is a no-op", func() {
+		gomega.Expect(Download(&domain.LockedSource{Type: "local", Path: "./x.jar", FileName: "x.jar"}, "")).To(gomega.Succeed())
 	})
 
-	It("local type without path is a no-op", func() {
-		Expect(Download(&domain.LockedSource{Type: "local"}, "")).To(Succeed())
+	ginkgo.It("local type without path is a no-op", func() {
+		gomega.Expect(Download(&domain.LockedSource{Type: "local"}, "")).To(gomega.Succeed())
 	})
 
-	It("unknown type returns an error", func() {
-		Expect(Download(&domain.LockedSource{Type: "unknown"}, "")).NotTo(Succeed())
+	ginkgo.It("unknown type returns an error", func() {
+		gomega.Expect(Download(&domain.LockedSource{Type: "unknown"}, "")).NotTo(gomega.Succeed())
 	})
 
-	It("curseforge with only modID fails gracefully", func() {
+	ginkgo.It("curseforge with only modID fails gracefully", func() {
 		err := Download(&domain.LockedSource{Type: "curseforge", ModID: 0, FileID: 0}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("curseforge with modID+fileID attempts the network", func() {
+	ginkgo.It("curseforge with modID+fileID attempts the network", func() {
 		err := Download(&domain.LockedSource{Type: "curseforge", ModID: 328085, FileID: 5812340, FileName: "create.jar"}, "")
 		// No real key in tests: error is expected, but we exercise the dispatch path.
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("github-release without asset attempts the network", func() {
+	ginkgo.It("github-release without asset attempts the network", func() {
 		err := Download(&domain.LockedSource{Type: "github-release", Repo: "owner/repo", Tag: "v1", AssetName: "asset.jar"}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("downloads into URL cache and reuses the resolved filename", func() {
-		server := testutil.FakeServer(GinkgoT(), http.StatusOK, "jar contents")
-		dir := GinkgoT().TempDir()
+	ginkgo.It("rejects an incomplete direct URL source before downloading", func() {
+		err := Download(&domain.LockedSource{Type: domain.SourceURL, URL: "https://example.org/mod.jar"}, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("missing URL or fileName")))
+	})
+
+	ginkgo.It("rejects a malformed direct URL before downloading", func() {
+		err := Download(&domain.LockedSource{Type: domain.SourceURL, URL: "://bad", FileName: "mod.jar"}, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("create url download request")))
+	})
+
+	ginkgo.It("reports a direct URL transport failure without caching a jar", func() {
+		previous := http.DefaultTransport
+		http.DefaultTransport = redirectTransport{target: "http://127.0.0.1:1", base: previous}
+		ginkgo.DeferCleanup(func() { http.DefaultTransport = previous })
+		dir := ginkgo.GinkgoT().TempDir()
 		original, err := os.Getwd()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { Expect(os.Chdir(original)).To(Succeed()) })
-		Expect(os.Chdir(dir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.Chdir(original)).To(gomega.Succeed()) })
+		source := &domain.LockedSource{Type: domain.SourceURL, URL: "https://example.org/mod.jar", FileName: "mod.jar"}
+		err = Download(source, "transport-error")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("url download failed")))
+		gomega.Expect(cache.URLPath(source.URL, source.FileName)).NotTo(gomega.BeAnExistingFile())
+	})
+
+	ginkgo.It("reports a malformed CurseForge URL without panicking", func() {
+		ginkgo.GinkgoT().Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "0")
+		source := &domain.LockedSource{Type: domain.SourceCurseForge, ModID: 1, FileID: 2, FileName: "mod.jar", URL: "://bad"}
+		err := Download(source, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("create curseforge download request")))
+	})
+
+	ginkgo.It("uses a locked CurseForge URL when IDs are absent in API fallback mode", func() {
+		ginkgo.GinkgoT().Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "1")
+		source := &domain.LockedSource{Type: domain.SourceCurseForge, URL: "://bad", FileName: "mod.jar"}
+		err := Download(source, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("create curseforge download request")))
+	})
+
+	ginkgo.It("reports malformed JSON from the CurseForge download URL endpoint", func() {
+		server := testutil.FakeServer(ginkgo.GinkgoT(), http.StatusOK, "not-json")
+		previous := http.DefaultTransport
+		http.DefaultTransport = redirectTransport{target: server.URL, base: previous}
+		ginkgo.DeferCleanup(func() { http.DefaultTransport = previous })
+		ginkgo.GinkgoT().Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "1")
+		source := &domain.LockedSource{Type: domain.SourceCurseForge, ModID: 1, FileID: 2, FileName: "mod.jar"}
+		err := Download(source, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("decode failed")))
+	})
+
+	ginkgo.It("downloads a jar from a successful CurseForge API fallback response", func() {
+		server := testutil.FakeHandlerServer(ginkgo.GinkgoT(), http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if strings.HasSuffix(req.URL.Path, "/download-url") {
+				_, err := w.Write([]byte(`{"data":"http://placeholder/mod.jar"}`))
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				return
+			}
+			_, err := w.Write([]byte("jar contents"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		}))
+		previous := http.DefaultTransport
+		http.DefaultTransport = redirectTransport{target: server.URL, base: previous}
+		ginkgo.DeferCleanup(func() { http.DefaultTransport = previous })
+		ginkgo.GinkgoT().Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "1")
+		dir := ginkgo.GinkgoT().TempDir()
+		original, err := os.Getwd()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.Chdir(original)).To(gomega.Succeed()) })
+		source := &domain.LockedSource{Type: domain.SourceCurseForge, ModID: 42, FileID: 100, FileName: "mod.jar"}
+		gomega.Expect(Download(source, "fallback")).To(gomega.Succeed())
+		contents, err := os.ReadFile(cache.CurseForgePath("42", "100", "mod.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(contents).To(gomega.Equal([]byte("jar contents")))
+	})
+
+	ginkgo.It("downloads into URL cache and reuses the resolved filename", func() {
+		server := testutil.FakeServer(ginkgo.GinkgoT(), http.StatusOK, "jar contents")
+		dir := ginkgo.GinkgoT().TempDir()
+		original, err := os.Getwd()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.Chdir(original)).To(gomega.Succeed()) })
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
 		source := &domain.LockedSource{Type: domain.SourceURL, URL: server.URL + "/mod.jar", FileName: "mod.jar"}
-		Expect(Download(source, "test-url")).To(Succeed())
+		gomega.Expect(Download(source, "test-url")).To(gomega.Succeed())
 		contents, err := os.ReadFile(cache.URLPath(source.URL, source.FileName))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(contents).To(Equal([]byte("jar contents")))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(contents).To(gomega.Equal([]byte("jar contents")))
 	})
 
-	It("does not publish an unsuccessful response", func() {
-		server := testutil.FakeServer(GinkgoT(), http.StatusNotFound, "missing")
-		dir := GinkgoT().TempDir()
+	ginkgo.It("does not publish an unsuccessful response", func() {
+		server := testutil.FakeServer(ginkgo.GinkgoT(), http.StatusNotFound, "missing")
+		dir := ginkgo.GinkgoT().TempDir()
 		original, err := os.Getwd()
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { Expect(os.Chdir(original)).To(Succeed()) })
-		Expect(os.Chdir(dir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(os.Chdir(original)).To(gomega.Succeed()) })
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
 		source := &domain.LockedSource{Type: domain.SourceURL, URL: server.URL + "/mod.jar", FileName: "mod.jar"}
-		Expect(Download(source, "test-url")).NotTo(Succeed())
+		gomega.Expect(Download(source, "test-url")).NotTo(gomega.Succeed())
 		_, err = os.Stat(cache.URLPath(source.URL, source.FileName))
-		Expect(os.IsNotExist(err)).To(BeTrue())
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
 	})
 })
 
-var _ = Describe("extractDownloadURL", func() {
-	It("accepts bare string form", func() {
+var _ = ginkgo.Describe("extractDownloadURL", func() {
+	ginkgo.It("accepts bare string form", func() {
 		raw := json.RawMessage(`"https://example.com/a.jar"`)
 		u, err := extractDownloadURL(raw)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(u).To(Equal("https://example.com/a.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(u).To(gomega.Equal("https://example.com/a.jar"))
 	})
 
-	It("accepts object form with url field", func() {
+	ginkgo.It("accepts object form with url field", func() {
 		raw := json.RawMessage(`{"url":"https://example.com/b.jar"}`)
 		u, err := extractDownloadURL(raw)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(u).To(Equal("https://example.com/b.jar"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(u).To(gomega.Equal("https://example.com/b.jar"))
 	})
 
-	It("rejects empty payload", func() {
+	ginkgo.It("rejects empty payload", func() {
 		_, err := extractDownloadURL(json.RawMessage(``))
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("rejects malformed JSON", func() {
+	ginkgo.It("rejects malformed JSON", func() {
 		_, err := extractDownloadURL(json.RawMessage(`not-json`))
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("rejects object with no url", func() {
+	ginkgo.It("rejects object with no url", func() {
 		raw := json.RawMessage(`{"other":"x"}`)
 		_, err := extractDownloadURL(raw)
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
-var _ = Describe("parseRepo", func() {
-	It("splits owner/name on slash", func() {
+var _ = ginkgo.Describe("parseRepo", func() {
+	ginkgo.It("splits owner/name on slash", func() {
 		o, n := parseRepo("o/r")
-		Expect(o).To(Equal("o"))
-		Expect(n).To(Equal("r"))
+		gomega.Expect(o).To(gomega.Equal("o"))
+		gomega.Expect(n).To(gomega.Equal("r"))
 	})
 
-	It("returns whole string when no slash", func() {
+	ginkgo.It("returns whole string when no slash", func() {
 		o, n := parseRepo("onlyname")
-		Expect(o).To(Equal("onlyname"))
-		Expect(n).To(BeEmpty())
+		gomega.Expect(o).To(gomega.Equal("onlyname"))
+		gomega.Expect(n).To(gomega.BeEmpty())
 	})
 
-	It("handles empty input", func() {
+	ginkgo.It("handles empty input", func() {
 		o, n := parseRepo("")
-		Expect(o).To(BeEmpty())
-		Expect(n).To(BeEmpty())
+		gomega.Expect(o).To(gomega.BeEmpty())
+		gomega.Expect(n).To(gomega.BeEmpty())
 	})
 
-	It("keeps trailing path as the name for multi-slash inputs", func() {
+	ginkgo.It("keeps trailing path as the name for multi-slash inputs", func() {
 		o, n := parseRepo("a/b/c/d")
-		Expect(o).To(Equal("a"))
-		Expect(n).To(Equal("b/c/d"))
+		gomega.Expect(o).To(gomega.Equal("a"))
+		gomega.Expect(n).To(gomega.Equal("b/c/d"))
 	})
 })
 
-var _ = Describe("dlCurseForge with httptest server", func() {
+var _ = ginkgo.Describe("dlCurseForge with httptest server", func() {
 	var (
 		srv       *httptest.Server
 		prevTrans http.RoundTripper
@@ -169,18 +247,21 @@ var _ = Describe("dlCurseForge with httptest server", func() {
 		hadKey    bool
 	)
 
-	BeforeEach(func() {
+	ginkgo.BeforeEach(func() {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.Contains(r.URL.Path, "/download-url"):
 				w.Header().Set("Content-Type", "application/json")
-				payload, _ := json.Marshal(map[string]any{"data": "http://placeholder/asset.jar"})
-				_, _ = w.Write(payload)
+				payload, ioErr212 := json.Marshal(map[string]any{"data": "http://placeholder/asset.jar"})
+				gomega.Expect(ioErr212).To(gomega.Succeed())
+				_, ioErr213 := w.Write(payload)
+				gomega.Expect(ioErr213).To(gomega.Succeed())
 			case strings.HasSuffix(r.URL.Path, "/asset.jar") || strings.HasSuffix(r.URL.Path, "/x.jar") || strings.Contains(r.URL.Path, "/releases/download/"):
 				w.Header().Set("Content-Type", "application/octet-stream")
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte("fake jar payload"))
+				_, ioErr217 := w.Write([]byte("fake jar payload"))
+				gomega.Expect(ioErr217).To(gomega.Succeed())
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -192,114 +273,115 @@ var _ = Describe("dlCurseForge with httptest server", func() {
 
 		var err error
 		tmpDir, err = os.MkdirTemp("", "dl-test-*")
-		Expect(err).NotTo(HaveOccurred())
-		oldWd, _ = os.Getwd()
-		Expect(os.Chdir(tmpDir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		oldWd, err = os.Getwd()
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(tmpDir)).To(gomega.Succeed())
 
 		prevKey, hadKey = os.LookupEnv("CURSEFORGE_API_KEY")
-		os.Setenv("CURSEFORGE_API_KEY", "fake-key")
-		os.Unsetenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL")
+		gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", "fake-key")).To(gomega.Succeed())
+		gomega.Expect(os.Unsetenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL")).To(gomega.Succeed())
 	})
 
-	AfterEach(func() {
+	ginkgo.AfterEach(func() {
 		http.DefaultTransport = prevTrans
 		if srv != nil {
 			srv.Close()
 		}
-		_ = os.Chdir(oldWd)
+		gomega.Expect(os.Chdir(oldWd)).To(gomega.Succeed())
 		if tmpDir != "" {
-			_ = os.RemoveAll(tmpDir)
+			gomega.Expect(os.RemoveAll(tmpDir)).To(gomega.Succeed())
 		}
 		if hadKey {
-			os.Setenv("CURSEFORGE_API_KEY", prevKey)
+			gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", prevKey)).To(gomega.Succeed())
 		} else {
-			os.Unsetenv("CURSEFORGE_API_KEY")
+			gomega.Expect(os.Unsetenv("CURSEFORGE_API_KEY")).To(gomega.Succeed())
 		}
-		os.Unsetenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL")
+		gomega.Expect(os.Unsetenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL")).To(gomega.Succeed())
 	})
 
-	It("downloads a curseforge jar into the cache", func() {
+	ginkgo.It("downloads a curseforge jar into the cache", func() {
 		err := dlCurseForge(&domain.LockedSource{
 			Type: "curseforge", ModID: 1, FileID: 2, FileName: "x.jar",
 		}, "label")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(filepath.Join(tmpDir, ".mcmod", "cache", "curseforge", "1", "2", "x.jar")).To(BeAnExistingFile())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(filepath.Join(tmpDir, ".mcmod", "cache", "curseforge", "1", "2", "x.jar")).To(gomega.BeAnExistingFile())
 	})
 
-	It("downloads a github release asset into the cache", func() {
+	ginkgo.It("downloads a github release asset into the cache", func() {
 		err := dlGitHub(&domain.LockedSource{
 			Type: "github-release", Repo: "owner/repo", Tag: "v1.0.0", AssetName: "asset.jar",
 		}, "label")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(filepath.Join(tmpDir, ".mcmod", "cache", "github-release", "owner", "repo", "v1.0.0", "asset.jar")).To(BeAnExistingFile())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(filepath.Join(tmpDir, ".mcmod", "cache", "github-release", "owner", "repo", "v1.0.0", "asset.jar")).To(gomega.BeAnExistingFile())
 	})
 })
 
-var _ = Describe("dlGitHub error paths", func() {
-	It("errors on a repo that does not exist", func() {
+var _ = ginkgo.Describe("dlGitHub error paths", func() {
+	ginkgo.It("errors on a repo that does not exist", func() {
 		err := dlGitHub(&domain.LockedSource{
 			Type:      "github-release",
 			Repo:      "this-org-does-not-exist-1234567890/this-repo-too-0987654321",
 			Tag:       "v0.0.1",
 			AssetName: "asset.jar",
 		}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	It("errors when repo is empty", func() {
+	ginkgo.It("errors when repo is empty", func() {
 		err := dlGitHub(&domain.LockedSource{
 			Type:      "github-release",
 			Repo:      "",
 			Tag:       "v0.0.1",
 			AssetName: "asset.jar",
 		}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
-var _ = Describe("Downloader error paths (extended)", func() {
-	It("Download with source that has a literal URL uses the URL directly", func() {
+var _ = ginkgo.Describe("Downloader error paths (extended)", func() {
+	ginkgo.It("Download with source that has a literal URL uses the URL directly", func() {
 		// We point to a localhost URL; the test relies on the call returning
 		// before any actual download (downloader short-circuits because the
 		// host is invalid). The important thing is the URL branch runs.
 		err := Download(&domain.LockedSource{Type: "curseforge", URL: "https://127.0.0.1:1/m.jar", FileName: "m.jar"}, "label")
 		_ = err
-		Expect(true).To(BeTrue())
+		gomega.Expect(true).To(gomega.BeTrue())
 	})
 
-	It("Download with type=url uses the source URL", func() {
+	ginkgo.It("Download with type=url uses the source URL", func() {
 		// Same shape: type=url, URL set, dispatcher should pass through.
 		err := Download(&domain.LockedSource{Type: "url", URL: "https://127.0.0.1:1/m.jar", FileName: "m.jar"}, "label")
 		_ = err
-		Expect(true).To(BeTrue())
+		gomega.Expect(true).To(gomega.BeTrue())
 	})
 
-	It("readBodyPreview returns a non-empty preview for short bodies", func() {
+	ginkgo.It("readBodyPreview returns a non-empty preview for short bodies", func() {
 		// We have to call it via the public path because readBodyPreview
 		// is unexported; this test simply exercises the rest of Download.
 		err := Download(&domain.LockedSource{Type: "invalid"}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
-var _ = Describe("readBodyPreview", func() {
-	It("returns empty string for nil body", func() {
-		Expect(readBodyPreview(nil, 10)).To(BeEmpty())
+var _ = ginkgo.Describe("readBodyPreview", func() {
+	ginkgo.It("returns empty string for nil body", func() {
+		gomega.Expect(readBodyPreview(nil, 10)).To(gomega.BeEmpty())
 	})
 
-	It("truncates to n bytes for large body", func() {
+	ginkgo.It("truncates to n bytes for large body", func() {
 		body := strings.NewReader(strings.Repeat("x", 1024))
 		got := readBodyPreview(body, 16)
-		Expect(got).To(HaveLen(16))
+		gomega.Expect(got).To(gomega.HaveLen(16))
 	})
 
-	It("trims surrounding whitespace", func() {
+	ginkgo.It("trims surrounding whitespace", func() {
 		body := strings.NewReader("  hello world  ")
-		Expect(readBodyPreview(body, 64)).To(Equal("hello world"))
+		gomega.Expect(readBodyPreview(body, 64)).To(gomega.Equal("hello world"))
 	})
 })
 
-var _ = Describe("dlCurseForge with httptest server (error paths)", func() {
+var _ = ginkgo.Describe("dlCurseForge with httptest server (error paths)", func() {
 	var (
 		srv       *httptest.Server
 		prevTrans http.RoundTripper
@@ -309,11 +391,12 @@ var _ = Describe("dlCurseForge with httptest server (error paths)", func() {
 		hadKey    bool
 	)
 
-	BeforeEach(func() {
+	ginkgo.BeforeEach(func() {
 		mux := http.NewServeMux()
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte("server error"))
+			_, ioErr351 := w.Write([]byte("server error"))
+			gomega.Expect(ioErr351).To(gomega.Succeed())
 		})
 		srv = httptest.NewServer(mux)
 		prevTrans = http.DefaultTransport
@@ -321,40 +404,41 @@ var _ = Describe("dlCurseForge with httptest server (error paths)", func() {
 
 		var err error
 		tmpDir, err = os.MkdirTemp("", "dl-err-*")
-		Expect(err).NotTo(HaveOccurred())
-		oldWd, _ = os.Getwd()
-		Expect(os.Chdir(tmpDir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		oldWd, err = os.Getwd()
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(tmpDir)).To(gomega.Succeed())
 
 		prevKey, hadKey = os.LookupEnv("CURSEFORGE_API_KEY")
-		os.Setenv("CURSEFORGE_API_KEY", "fake-key")
+		gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", "fake-key")).To(gomega.Succeed())
 	})
 
-	AfterEach(func() {
+	ginkgo.AfterEach(func() {
 		http.DefaultTransport = prevTrans
 		if srv != nil {
 			srv.Close()
 		}
-		_ = os.Chdir(oldWd)
+		gomega.Expect(os.Chdir(oldWd)).To(gomega.Succeed())
 		if tmpDir != "" {
-			_ = os.RemoveAll(tmpDir)
+			gomega.Expect(os.RemoveAll(tmpDir)).To(gomega.Succeed())
 		}
 		if hadKey {
-			os.Setenv("CURSEFORGE_API_KEY", prevKey)
+			gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", prevKey)).To(gomega.Succeed())
 		} else {
-			os.Unsetenv("CURSEFORGE_API_KEY")
+			gomega.Expect(os.Unsetenv("CURSEFORGE_API_KEY")).To(gomega.Succeed())
 		}
 	})
 
-	It("returns an error when curseforge returns non-200", func() {
+	ginkgo.It("returns an error when curseforge returns non-200", func() {
 		err := dlCurseForge(&domain.LockedSource{
 			Type: "curseforge", ModID: 1, FileID: 2, FileName: "x.jar",
 		}, "")
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("500"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("500"))
 	})
 })
 
-var _ = Describe("dlGitHub with httptest server (error paths)", func() {
+var _ = ginkgo.Describe("dlGitHub with httptest server (error paths)", func() {
 	var (
 		srv       *httptest.Server
 		prevTrans http.RoundTripper
@@ -362,42 +446,51 @@ var _ = Describe("dlGitHub with httptest server (error paths)", func() {
 		tmpDir    string
 	)
 
-	BeforeEach(func() {
+	ginkgo.BeforeEach(func() {
 		mux := http.NewServeMux()
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("not found"))
+			_, ioErr405 := w.Write([]byte("not found"))
+			gomega.Expect(ioErr405).To(gomega.Succeed())
 		})
 		srv = httptest.NewServer(mux)
 		prevTrans = http.DefaultTransport
 		http.DefaultTransport = redirectTransport{target: srv.URL, base: http.DefaultTransport}
 		var err error
 		tmpDir, err = os.MkdirTemp("", "dl-gh-err-*")
-		Expect(err).NotTo(HaveOccurred())
-		oldWd, _ = os.Getwd()
-		Expect(os.Chdir(tmpDir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		oldWd, err = os.Getwd()
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(tmpDir)).To(gomega.Succeed())
 	})
 
-	AfterEach(func() {
+	ginkgo.AfterEach(func() {
 		http.DefaultTransport = prevTrans
 		if srv != nil {
 			srv.Close()
 		}
-		_ = os.Chdir(oldWd)
+		gomega.Expect(os.Chdir(oldWd)).To(gomega.Succeed())
 		if tmpDir != "" {
-			_ = os.RemoveAll(tmpDir)
+			gomega.Expect(os.RemoveAll(tmpDir)).To(gomega.Succeed())
 		}
 	})
 
-	It("returns an error when github returns non-200", func() {
+	ginkgo.It("returns an error when github returns non-200", func() {
 		err := dlGitHub(&domain.LockedSource{
 			Type: "github-release", Repo: "owner/repo", Tag: "v1.0.0", AssetName: "a.jar",
 		}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("reports a GitHub transport failure", func() {
+		http.DefaultTransport = redirectTransport{target: "http://127.0.0.1:1", base: prevTrans}
+		err := dlGitHub(&domain.LockedSource{
+			Type: domain.SourceGitHubRelease, Repo: "owner/repo", Tag: "v1", AssetName: "mod.jar",
+		}, "")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("github download failed")))
 	})
 })
 
-var _ = Describe("dlCurseForge with httptest server (additional branches)", func() {
+var _ = ginkgo.Describe("dlCurseForge with httptest server (additional branches)", func() {
 	var (
 		srv       *httptest.Server
 		prevTrans http.RoundTripper
@@ -407,46 +500,55 @@ var _ = Describe("dlCurseForge with httptest server (additional branches)", func
 		hadKey    bool
 	)
 
-	BeforeEach(func() {
+	ginkgo.BeforeEach(func() {
 		mux := http.NewServeMux()
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			payload, _ := json.Marshal(map[string]any{"data": map[string]any{}})
-			_, _ = w.Write(payload)
+			payload, ioErr451 := json.Marshal(map[string]any{"data": map[string]any{}})
+			gomega.Expect(ioErr451).To(gomega.Succeed())
+			_, ioErr452 := w.Write(payload)
+			gomega.Expect(ioErr452).To(gomega.Succeed())
 		})
 		srv = httptest.NewServer(mux)
 		prevTrans = http.DefaultTransport
 		http.DefaultTransport = redirectTransport{target: srv.URL, base: http.DefaultTransport}
 		var err error
 		tmpDir, err = os.MkdirTemp("", "dl-extract-*")
-		Expect(err).NotTo(HaveOccurred())
-		oldWd, _ = os.Getwd()
-		Expect(os.Chdir(tmpDir)).To(Succeed())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		oldWd, err = os.Getwd()
+		gomega.Expect(err).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(tmpDir)).To(gomega.Succeed())
 		prevKey, hadKey = os.LookupEnv("CURSEFORGE_API_KEY")
-		os.Setenv("CURSEFORGE_API_KEY", "fake-key")
+		gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", "fake-key")).To(gomega.Succeed())
 	})
 
-	AfterEach(func() {
+	ginkgo.AfterEach(func() {
 		http.DefaultTransport = prevTrans
 		if srv != nil {
 			srv.Close()
 		}
-		_ = os.Chdir(oldWd)
+		gomega.Expect(os.Chdir(oldWd)).To(gomega.Succeed())
 		if tmpDir != "" {
-			_ = os.RemoveAll(tmpDir)
+			gomega.Expect(os.RemoveAll(tmpDir)).To(gomega.Succeed())
 		}
 		if hadKey {
-			os.Setenv("CURSEFORGE_API_KEY", prevKey)
+			gomega.Expect(os.Setenv("CURSEFORGE_API_KEY", prevKey)).To(gomega.Succeed())
 		} else {
-			os.Unsetenv("CURSEFORGE_API_KEY")
+			gomega.Expect(os.Unsetenv("CURSEFORGE_API_KEY")).To(gomega.Succeed())
 		}
 	})
 
-	It("errors when download-url response has no url field", func() {
-		os.Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "1")
+	ginkgo.It("errors when download-url response has no url field", func() {
+		gomega.Expect(os.Setenv("MCMOD_CURSEFORGE_USE_DOWNLOAD_URL", "1")).To(gomega.Succeed())
 		err := dlCurseForge(&domain.LockedSource{
 			Type: "curseforge", ModID: 1, FileID: 2, FileName: "x.jar",
 		}, "")
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+var _ = ginkgo.Describe("readBodyPreview read errors", func() {
+	ginkgo.It("returns an empty preview when the response body cannot be read", func() {
+		gomega.Expect(readBodyPreview(iotest.ErrReader(io.ErrUnexpectedEOF), 16)).To(gomega.BeEmpty())
 	})
 })

@@ -1,5 +1,5 @@
 // File: internal/domain/lock_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Ginkgo tests for internal/domain/lock.go (PackLock, LockedMod, LockedSource, Identity, DepRef).
 
 package domain
@@ -7,56 +7,56 @@ package domain
 import (
 	"encoding/json"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-var _ = Describe("Lock model", func() {
-	It("Identity has the expected zero value", func() {
+var _ = ginkgo.Describe("Lock model", func() {
+	ginkgo.It("Identity has the expected zero value", func() {
 		var id Identity
-		Expect(id.Source).To(BeEmpty())
-		Expect(id.Internal).To(BeEmpty())
-		Expect(id.Confidence).To(BeEmpty())
+		gomega.Expect(id.Source).To(gomega.BeEmpty())
+		gomega.Expect(id.Internal).To(gomega.BeEmpty())
+		gomega.Expect(id.Confidence).To(gomega.BeEmpty())
 	})
 
-	It("Identity JSON round-trip preserves fields", func() {
+	ginkgo.It("Identity JSON round-trip preserves fields", func() {
 		original := Identity{Source: "curseforge", Internal: "mod|1|2", Confidence: "exact"}
 		data, err := json.Marshal(original)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		var got Identity
-		Expect(json.Unmarshal(data, &got)).To(Succeed())
-		Expect(got).To(Equal(original))
+		gomega.Expect(json.Unmarshal(data, &got)).To(gomega.Succeed())
+		gomega.Expect(got).To(gomega.Equal(original))
 	})
 
-	It("DepRef has the expected zero value", func() {
+	ginkgo.It("DepRef has the expected zero value", func() {
 		var d DepRef
-		Expect(d.ID).To(BeEmpty())
-		Expect(d.VersionRange).To(BeEmpty())
-		Expect(d.Required).To(BeFalse())
+		gomega.Expect(d.ID).To(gomega.BeEmpty())
+		gomega.Expect(d.VersionRange).To(gomega.BeEmpty())
+		gomega.Expect(d.Required).To(gomega.BeFalse())
 	})
 
-	It("LockedSource JSON parses with URL and mod/file ids", func() {
+	ginkgo.It("LockedSource JSON parses with URL and mod/file ids", func() {
 		raw := []byte(`{"type":"curseforge","url":"https://x","modId":1,"fileId":2,"fileName":"m.jar"}`)
 		var ls LockedSource
-		Expect(json.Unmarshal(raw, &ls)).To(Succeed())
-		Expect(ls.Type).To(Equal("curseforge"))
-		Expect(ls.URL).To(Equal("https://x"))
-		Expect(ls.ModID).To(Equal(1))
-		Expect(ls.FileID).To(Equal(2))
-		Expect(ls.FileName).To(Equal("m.jar"))
+		gomega.Expect(json.Unmarshal(raw, &ls)).To(gomega.Succeed())
+		gomega.Expect(ls.Type).To(gomega.Equal("curseforge"))
+		gomega.Expect(ls.URL).To(gomega.Equal("https://x"))
+		gomega.Expect(ls.ModID).To(gomega.Equal(1))
+		gomega.Expect(ls.FileID).To(gomega.Equal(2))
+		gomega.Expect(ls.FileName).To(gomega.Equal("m.jar"))
 	})
 
-	It("LockedMod JSON parses scope and sources", func() {
+	ginkgo.It("LockedMod JSON parses scope and sources", func() {
 		raw := []byte(`{"name":"a","scope":"client","source":{"type":"local","path":"./a.jar"}}`)
 		var lm LockedMod
-		Expect(json.Unmarshal(raw, &lm)).To(Succeed())
-		Expect(lm.Name).To(Equal("a"))
-		Expect(lm.Scope).To(Equal("client"))
-		Expect(lm.Source.Type).To(Equal("local"))
-		Expect(lm.Source.Path).To(Equal("./a.jar"))
+		gomega.Expect(json.Unmarshal(raw, &lm)).To(gomega.Succeed())
+		gomega.Expect(lm.Name).To(gomega.Equal("a"))
+		gomega.Expect(lm.Scope).To(gomega.Equal("client"))
+		gomega.Expect(lm.Source.Type).To(gomega.Equal("local"))
+		gomega.Expect(lm.Source.Path).To(gomega.Equal("./a.jar"))
 	})
 
-	It("PackLock JSON round-trip preserves versions map", func() {
+	ginkgo.It("PackLock JSON round-trip preserves versions map", func() {
 		original := PackLock{
 			MinecraftVersion: "1.21.1",
 			Loader:           "neoforge",
@@ -64,11 +64,11 @@ var _ = Describe("Lock model", func() {
 			Mods:             map[string]LockedMod{"a": {Name: "a", Scope: "shared"}},
 		}
 		data, err := json.Marshal(original)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		var got PackLock
-		Expect(json.Unmarshal(data, &got)).To(Succeed())
-		Expect(got.MinecraftVersion).To(Equal("1.21.1"))
-		Expect(got.Loader).To(Equal("neoforge"))
-		Expect(got.Mods).To(HaveKey("a"))
+		gomega.Expect(json.Unmarshal(data, &got)).To(gomega.Succeed())
+		gomega.Expect(got.MinecraftVersion).To(gomega.Equal("1.21.1"))
+		gomega.Expect(got.Loader).To(gomega.Equal("neoforge"))
+		gomega.Expect(got.Mods).To(gomega.HaveKey("a"))
 	})
 })
