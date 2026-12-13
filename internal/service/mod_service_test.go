@@ -689,7 +689,10 @@ var (
 	_ = ginkgo.Describe("BuildLockWithExisting", func() {
 		ginkgo.It("merges existing lock entries into a new lock", func() {
 			dir := ginkgo.GinkgoT().TempDir()
+			wd, err := os.Getwd()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+			ginkgo.DeferCleanup(func() { restoreServiceDir(wd) })
 			ginkgo.DeferCleanup(func() {
 				gomega.Expect(os.RemoveAll(filepath.Join(dir, ".mcmod"))).To(gomega.Succeed())
 			})
@@ -995,7 +998,10 @@ var (
 	_ = ginkgo.Describe("BuildLockWithExisting extra branches", func() {
 		ginkgo.It("keeps existing entry when fingerprint matches", func() {
 			dir := ginkgo.GinkgoT().TempDir()
+			wd, err := os.Getwd()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+			ginkgo.DeferCleanup(func() { restoreServiceDir(wd) })
 			ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(filepath.Join(dir, ".mcmod"))).To(gomega.Succeed()) })
 
 			spec := &domain.PackSpec{
@@ -1027,7 +1033,10 @@ var (
 	_ = ginkgo.Describe("BuildLockWithExisting more branches", func() {
 		ginkgo.It("drops existing entry when fingerprint no longer matches", func() {
 			dir := ginkgo.GinkgoT().TempDir()
+			wd, err := os.Getwd()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+			ginkgo.DeferCleanup(func() { restoreServiceDir(wd) })
 			ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(filepath.Join(dir, ".mcmod"))).To(gomega.Succeed()) })
 
 			spec := &domain.PackSpec{
