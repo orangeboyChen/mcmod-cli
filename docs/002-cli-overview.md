@@ -19,6 +19,19 @@ mcmod config [set-cf-key <key>]
 mcmod set cf-key <key> [--project] [--global]
 mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
 mcmod version
+mcmod help [command]
+```
+
+Run `mcmod --help` to see every command family in the `Usage:` block,
+including `lock tree`, `validate`, `config`, `version`, and `help`:
+
+```text
+Usage:
+  mcmod lock tree [<minecraftVersion>] [<loader>]
+  mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
+  mcmod config [set-cf-key <key>]
+  mcmod version
+  mcmod help [command]
 ```
 
 `mcmod build 1.21.1 neoforge --build-type cf` requires every shared/client
