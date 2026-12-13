@@ -6,6 +6,7 @@ package cli
 
 import (
 	"os"
+	"strings"
 
 	ginkgo "github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -18,6 +19,21 @@ var (
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			for _, sub := range []string{"lock", "build", "list", "validate", "set", "tree", "config", "version"} {
 				gomega.Expect(stdout).To(gomega.ContainSubstring(sub))
+			}
+		})
+		ginkgo.It("root usage includes the supported command families", func() {
+			stdout, _, err := runCLI("--help")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			_, usage, found := strings.Cut(stdout, "\nUsage:\n")
+			gomega.Expect(found).To(gomega.BeTrue())
+			for _, command := range []string{
+				"mcmod lock tree [<minecraftVersion>] [<loader>]",
+				"mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]",
+				"mcmod config [set-cf-key <key>]",
+				"mcmod version",
+				"mcmod help [command]",
+			} {
+				gomega.Expect(usage).To(gomega.ContainSubstring("\n  " + command + "\n"))
 			}
 		})
 		ginkgo.It("help subcommand lists all commands", func() {

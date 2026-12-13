@@ -30,12 +30,17 @@ Usage:
   mcmod lock delete [<minecraftVersion>] [<loader>]
   mcmod lock delete <minecraftVersion> <loader> <key>
   mcmod lock add <minecraftVersion> <loader> <key> [options]
+  mcmod lock tree [<minecraftVersion>] [<loader>]
   mcmod lock release set [<minecraftVersion>] [<loader>] --version <packVersion> --type github-release --repo <owner/repo> --tag <tag> [options]
   mcmod lock release list [<minecraftVersion>]
   mcmod lock release show <minecraftVersion> <packVersion>
   mcmod lock release delete <minecraftVersion> <packVersion> [<loader>] [--target client|server|both]
   mcmod build [<minecraftVersion>] [<loader>] [options]
   mcmod tree [<minecraftVersion>] [<loader>]
+  mcmod validate [--spec <path>] [--lock <path>] [--release-index <path>]
+  mcmod config [set-cf-key <key>]
+  mcmod version
+  mcmod help [command]
 {{- if .HasAvailableLocalFlags}}
 
 Flags:
