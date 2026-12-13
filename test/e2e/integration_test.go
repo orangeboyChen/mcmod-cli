@@ -1,5 +1,5 @@
 // File: test/e2e/integration_test.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: End-to-end integration tests using real packspec/lock/build pipeline
 // and exercising every CLI subcommand with a populated workspace.
 
@@ -8,81 +8,54 @@ package test
 import (
 	"archive/zip"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
 // readJSON is a tiny helper to parse JSON files inside tests.
-func readJSON(t GinkgoTInterface, path string, out interface{}) {
+func readJSON(_ ginkgo.GinkgoTInterface, path string, out any) {
 	data, err := os.ReadFile(path)
-	Expect(err).NotTo(HaveOccurred(), "read %s", path)
-	Expect(json.Unmarshal(data, out)).To(Succeed(), "parse %s", path)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "read %s", path)
+	gomega.Expect(json.Unmarshal(data, out)).To(gomega.Succeed(), "parse %s", path)
 }
 
 // writeJSON writes a struct as pretty JSON to path, creating parent dirs.
-func writeJSON(path string, v interface{}) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		Fail(err.Error())
+func writeJSON(path string, v any) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		ginkgo.Fail(err.Error())
 	}
 	data, err := json.MarshalIndent(v, "", "  ")
-	Expect(err).NotTo(HaveOccurred())
-	Expect(os.WriteFile(path, data, 0644)).To(Succeed())
-}
-
-// seedFakeJar writes a small zip file at the given path with a metadata entry
-// and a dummy class file. Used to satisfy the build pipeline that needs jars
-// in .mcmod/cache/.
-func seedFakeJar(path, metaPath, metaContent string) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		Fail(err.Error())
-	}
-	f, err := os.Create(path)
-	Expect(err).NotTo(HaveOccurred())
-	defer f.Close()
-	w := zip.NewWriter(f)
-	defer w.Close()
-	entry, _ := w.Create(metaPath)
-	_, _ = io.WriteString(entry, metaContent)
-	class, _ := w.Create("com/example/Foo.class")
-	_, _ = io.WriteString(class, "fake-class-data")
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(os.WriteFile(path, data, 0o600)).To(gomega.Succeed())
 }
 
 // seedCachedJar creates a minimal valid jar in the cache directory tree.
 func seedCachedJar(path string) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		Fail(err.Error())
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		ginkgo.Fail(err.Error())
 	}
 	f, err := os.Create(path)
-	Expect(err).NotTo(HaveOccurred())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	w := zip.NewWriter(f)
 	e, err := w.Create("META-INF/test.txt")
-	Expect(err).NotTo(HaveOccurred())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	_, err = e.Write([]byte("test"))
-	Expect(err).NotTo(HaveOccurred())
-	Expect(w.Close()).To(Succeed())
-	Expect(f.Close()).To(Succeed())
-}
-
-// countZipEntries returns the number of file entries in a zip archive.
-func countZipEntries(path string) int {
-	r, err := zip.OpenReader(path)
-	Expect(err).NotTo(HaveOccurred(), "open %s", path)
-	defer r.Close()
-	return len(r.File)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(w.Close()).To(gomega.Succeed())
+	gomega.Expect(f.Close()).To(gomega.Succeed())
 }
 
 // zipHasEntry returns true if the zip contains an entry with the given name.
 func zipHasEntry(path, name string) bool {
 	r, err := zip.OpenReader(path)
-	Expect(err).NotTo(HaveOccurred(), "open %s", path)
-	defer r.Close()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "open %s", path)
+	defer func() { gomega.Expect(r.Close()).To(gomega.Succeed()) }()
 	for _, f := range r.File {
 		if f.Name == name {
 			return true
@@ -95,47 +68,47 @@ func zipHasEntry(path, name string) bool {
 // packspec.json schema (mods dict with per-mod scope, local+curseforge+github
 // source variants) to the given directory.
 func makeRealPackSpec(dir string) {
-	spec := map[string]interface{}{
+	spec := map[string]any{
 		"packName":         "integration-pack",
 		"serverPackName":   "integration-server",
 		"packVersion":      "0.1.0",
 		"minecraftVersion": "1.21.1",
 		"loaderName":       []string{"neoforge:21.1.219"},
 		"author":           "integration-test",
-		"mods": map[string]interface{}{
-			"create": map[string]interface{}{
+		"mods": map[string]any{
+			"create": map[string]any{
 				"name":  "Create",
 				"scope": "shared",
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"type":  "curseforge",
 					"query": "Create",
 				},
 			},
-			"jei": map[string]interface{}{
+			"jei": map[string]any{
 				"name":   "Just Enough Items",
 				"scope":  "client",
 				"loader": []string{"neoforge"},
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"type":  "curseforge",
 					"query": "Just Enough Items",
 				},
 			},
-			"server-enhanced": map[string]interface{}{
+			"server-enhanced": map[string]any{
 				"name":   "Server Enhanced Mod",
 				"scope":  "server",
 				"loader": []string{"neoforge"},
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"type":         "github-release",
 					"repo":         "orangeboyChen/mc-server-enhanced-mod",
 					"tag":          "v1.4.2",
 					"assetPattern": "serverenhancedmod-1.21.1-*.jar",
 				},
 			},
-			"asset-pattern-object": map[string]interface{}{
+			"asset-pattern-object": map[string]any{
 				"name":   "Asset Pattern Object",
 				"scope":  "shared",
 				"loader": []string{"neoforge"},
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"type": "github-release",
 					"repo": "example/asset-pattern-object",
 					"tag":  "v1.0.0",
@@ -144,19 +117,20 @@ func makeRealPackSpec(dir string) {
 					},
 				},
 			},
-			"local-mod": map[string]interface{}{
+			"local-mod": map[string]any{
 				"name":   "Local Mod",
 				"scope":  "client",
 				"loader": []string{"neoforge"},
-				"source": map[string]interface{}{
+				"source": map[string]any{
 					"type": "local",
 					"path": "./mods/local-mod.jar",
 				},
 			},
 		},
 	}
-	data, _ := json.MarshalIndent(spec, "", "  ")
-	Expect(os.WriteFile(filepath.Join(dir, "packspec.json"), data, 0644)).To(Succeed())
+	data, ignoredErr158 := json.MarshalIndent(spec, "", "  ")
+	gomega.Expect(ignoredErr158).NotTo(gomega.HaveOccurred())
+	gomega.Expect(os.WriteFile(filepath.Join(dir, "packspec.json"), data, 0o600)).To(gomega.Succeed())
 }
 
 // makeRealLockForBuild writes a complete lock file referencing cached jars so
@@ -185,137 +159,137 @@ func seedBuildCache(dir string) {
 	seedCachedJar(filepath.Join(base, "github-release", "orangeboyChen", "mc-server-enhanced-mod", "v1.4.2", "serverenhancedmod-1.21.1-neoforge.jar"))
 	seedCachedJar(filepath.Join(base, "github-release", "example", "asset-pattern-object", "v1.0.0", "apobj-1.21.1-neoforge.jar"))
 	localPath := filepath.Join(dir, "mods", "local-mod.jar")
-	Expect(os.MkdirAll(filepath.Dir(localPath), 0755)).To(Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Dir(localPath), 0o750)).To(gomega.Succeed())
 	seedCachedJar(localPath)
 }
 
-var _ = Describe("Integration: real packspec + build pipeline", func() {
+var _ = ginkgo.Describe("Integration: real packspec + build pipeline", func() {
 	var d string
 
-	BeforeEach(func() {
-		d = GinkgoT().TempDir()
+	ginkgo.BeforeEach(func() {
+		d = ginkgo.GinkgoT().TempDir()
 	})
 
 	// ============== I01: read packspec + assetPattern tolerance ==============
-	Describe("I01: read real packspec", func() {
-		It("reads packspec with mods dict and assetPattern object", func() {
+	ginkgo.Describe("I01: read real packspec", func() {
+		ginkgo.It("reads packspec with mods dict and assetPattern object", func() {
 			makeRealPackSpec(d)
 			stdout, _, err := runMcmod(d, "list")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("Create"))
-			Expect(stdout).To(ContainSubstring("Just Enough Items"))
-			Expect(stdout).To(ContainSubstring("Server Enhanced Mod"))
-			Expect(stdout).To(ContainSubstring("Asset Pattern Object"))
-			Expect(stdout).To(ContainSubstring("[Server]"))
-			Expect(stdout).To(ContainSubstring("[Client]"))
-			Expect(stdout).To(ContainSubstring("[Shared]"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("Create"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("Just Enough Items"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("Server Enhanced Mod"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("Asset Pattern Object"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Server]"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Client]"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Shared]"))
 		})
-		It("validate accepts real packspec", func() {
+		ginkgo.It("validate accepts real packspec", func() {
 			makeRealPackSpec(d)
 			stdout, _, err := runMcmod(d, "validate")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("valid"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("valid"))
 		})
-		It("validate --spec accepts real packspec by path", func() {
+		ginkgo.It("validate --spec accepts real packspec by path", func() {
 			makeRealPackSpec(d)
 			stdout, _, err := runMcmod(d, "validate", "--spec", filepath.Join(d, "packspec.json"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("valid"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("valid"))
 		})
 	})
 
 	// ============== I02: lock list/show with full real lockfile ==============
-	Describe("I02: lock list/show with real lock", func() {
-		BeforeEach(func() {
+	ginkgo.Describe("I02: lock list/show with real lock", func() {
+		ginkgo.BeforeEach(func() {
 			makeRealPackSpec(d)
 			makeRealLockForBuild(d)
 		})
-		It("lock list shows all scopes", func() {
+		ginkgo.It("lock list shows all scopes", func() {
 			stdout, _, err := runMcmod(d, "lock", "list", "1.21.1", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("[Server]"))
-			Expect(stdout).To(ContainSubstring("[Client]"))
-			Expect(stdout).To(ContainSubstring("[Shared]"))
-			Expect(stdout).To(ContainSubstring("create"))
-			Expect(stdout).To(ContainSubstring("jei"))
-			Expect(stdout).To(ContainSubstring("server-enhanced"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Server]"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Client]"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("[Shared]"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("create"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("jei"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("server-enhanced"))
 		})
-		It("lock show full dumps JSON", func() {
+		ginkgo.It("lock show full dumps JSON", func() {
 			stdout, _, err := runMcmod(d, "lock", "show", "1.21.1", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var l domain.PackLock
-			Expect(json.Unmarshal([]byte(stdout), &l)).To(Succeed())
-			Expect(l.Loader).To(Equal("neoforge"))
-			Expect(l.Mods).To(HaveLen(5))
+			gomega.Expect(json.Unmarshal([]byte(stdout), &l)).To(gomega.Succeed())
+			gomega.Expect(l.Loader).To(gomega.Equal("neoforge"))
+			gomega.Expect(l.Mods).To(gomega.HaveLen(5))
 		})
-		It("lock show single key prints curseforge fields", func() {
+		ginkgo.It("lock show single key prints curseforge fields", func() {
 			stdout, _, err := runMcmod(d, "lock", "show", "1.21.1", "neoforge", "create")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("modId: 328085"))
-			Expect(stdout).To(ContainSubstring("fileId: 5812340"))
-			Expect(stdout).To(ContainSubstring("fileName: create-1.21.1-neoforge.jar"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("modId: 328085"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("fileId: 5812340"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("fileName: create-1.21.1-neoforge.jar"))
 		})
-		It("lock show single key prints github-release fields", func() {
+		ginkgo.It("lock show single key prints github-release fields", func() {
 			stdout, _, err := runMcmod(d, "lock", "show", "1.21.1", "neoforge", "server-enhanced")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("repo: orangeboyChen/mc-server-enhanced-mod"))
-			Expect(stdout).To(ContainSubstring("tag: v1.4.2"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("repo: orangeboyChen/mc-server-enhanced-mod"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("tag: v1.4.2"))
 		})
-		It("tree alias reads the real lock", func() {
+		ginkgo.It("tree alias reads the real lock", func() {
 			stdout, _, err := runMcmod(d, "tree", "1.21.1", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("dependency tree"))
-			Expect(stdout).To(ContainSubstring("Create"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("dependency tree"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("Create"))
 		})
 	})
 
 	// ============== I03: lock add/update/delete round-trip ==============
-	Describe("I03: lock add/update/delete round-trip", func() {
-		BeforeEach(func() {
+	ginkgo.Describe("I03: lock add/update/delete round-trip", func() {
+		ginkgo.BeforeEach(func() {
 			makeRealPackSpec(d)
 			makeRealLockForBuild(d)
 		})
-		It("lock add appends a new entry to the real lock", func() {
+		ginkgo.It("lock add appends a new entry to the real lock", func() {
 			_, _, err := runMcmod(d, "lock", "add", "1.21.1", "neoforge", "extra-mod",
 				"--name", "Extra Mod", "--version", "1.0.0", "--scope", "shared",
 				"--source", "curseforge", "--mod-id", "1", "--file-id", "2", "--file-name", "extra.jar")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var l domain.PackLock
-			readJSON(GinkgoT(), filepath.Join(d, "locks/dependencies/1.21.1-neoforge.json"), &l)
-			Expect(l.Mods).To(HaveLen(6))
-			Expect(l.Mods["extra-mod"].Source.ModID).To(Equal(1))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "dependencies", "1.21.1-neoforge.json"), &l)
+			gomega.Expect(l.Mods).To(gomega.HaveLen(6))
+			gomega.Expect(l.Mods["extra-mod"].Source.ModID).To(gomega.Equal(1))
 		})
-		It("lock add local extends the real lock", func() {
+		ginkgo.It("lock add local extends the real lock", func() {
 			_, _, err := runMcmod(d, "lock", "add", "1.21.1", "neoforge", "local-extra",
 				"--name", "Local Extra", "--source", "local", "--path", "./mods/lx.jar", "--file-name", "lx.jar")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var l domain.PackLock
-			readJSON(GinkgoT(), filepath.Join(d, "locks/dependencies/1.21.1-neoforge.json"), &l)
-			Expect(l.Mods).To(HaveLen(6))
-			Expect(l.Mods["local-extra"].Source.Path).To(Equal("./mods/lx.jar"))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "dependencies", "1.21.1-neoforge.json"), &l)
+			gomega.Expect(l.Mods).To(gomega.HaveLen(6))
+			gomega.Expect(l.Mods["local-extra"].Source.Path).To(gomega.Equal("./mods/lx.jar"))
 		})
-		It("lock update changes a single entry version", func() {
+		ginkgo.It("lock update changes a single entry version", func() {
 			_, _, err := runMcmod(d, "lock", "update", "1.21.1", "neoforge", "create", "--version", "7.0.0")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var l domain.PackLock
-			readJSON(GinkgoT(), filepath.Join(d, "locks/dependencies/1.21.1-neoforge.json"), &l)
-			Expect(l.Mods["create"].Version).To(Equal("7.0.0"))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "dependencies", "1.21.1-neoforge.json"), &l)
+			gomega.Expect(l.Mods["create"].Version).To(gomega.Equal("7.0.0"))
 		})
-		It("lock delete removes a single entry but keeps the rest", func() {
+		ginkgo.It("lock delete removes a single entry but keeps the rest", func() {
 			_, _, err := runMcmod(d, "lock", "delete", "1.21.1", "neoforge", "jei")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var l domain.PackLock
-			readJSON(GinkgoT(), filepath.Join(d, "locks/dependencies/1.21.1-neoforge.json"), &l)
-			Expect(l.Mods).To(HaveLen(4))
-			Expect(l.Mods).To(HaveKey("create"))
-			Expect(l.Mods).To(HaveKey("server-enhanced"))
-			Expect(l.Mods).NotTo(HaveKey("jei"))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "dependencies", "1.21.1-neoforge.json"), &l)
+			gomega.Expect(l.Mods).To(gomega.HaveLen(4))
+			gomega.Expect(l.Mods).To(gomega.HaveKey("create"))
+			gomega.Expect(l.Mods).To(gomega.HaveKey("server-enhanced"))
+			gomega.Expect(l.Mods).NotTo(gomega.HaveKey("jei"))
 		})
 	})
 
 	// ============== I04: lock release set/list/show/delete ==============
-	Describe("I04: lock release round-trip on real index", func() {
-		It("release set then list then show then delete", func() {
+	ginkgo.Describe("I04: lock release round-trip on real index", func() {
+		ginkgo.It("release set then list then show then delete", func() {
 			// Pre-create an existing index to exercise merging.
 			existing := &domain.ReleaseIndex{
 				Type: "package", PackName: "integration-pack", MinecraftVersion: "1.21.1",
@@ -324,34 +298,34 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 						GitHub: domain.ReleaseGitHub{Repo: "owner/p", Tag: "v0.1.0", Name: "v0.1.0"}},
 				},
 			}
-			os.MkdirAll(filepath.Join(d, "locks/releases"), 0755)
-			writeReleaseIndexFile(d, "1.21.1", existing)
+			gomega.Expect(os.MkdirAll(filepath.Join(d, "locks", "releases"), 0o750)).To(gomega.Succeed())
+			writeReleaseIndexFile(d, existing)
 
 			_, _, err := runMcmod(d, "lock", "release", "set", "1.21.1", "neoforge",
 				"--version", "0.2.0", "--repo", "owner/p", "--tag", "v0.2.0",
 				"--name", "v0.2.0", "--body", "release notes", "--prerelease")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 			stdout, _, err := runMcmod(d, "lock", "release", "list", "1.21.1")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("0.1.0"))
-			Expect(stdout).To(ContainSubstring("0.2.0"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("0.1.0"))
+			gomega.Expect(stdout).To(gomega.ContainSubstring("0.2.0"))
 
 			out, _, err := runMcmod(d, "lock", "release", "show", "1.21.1", "0.2.0")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(out).To(ContainSubstring("owner/p"))
-			Expect(out).To(ContainSubstring("v0.2.0"))
-			Expect(out).To(ContainSubstring("release notes"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(out).To(gomega.ContainSubstring("owner/p"))
+			gomega.Expect(out).To(gomega.ContainSubstring("v0.2.0"))
+			gomega.Expect(out).To(gomega.ContainSubstring("release notes"))
 
 			// delete only 0.2.0; 0.1.0 must remain
 			_, _, err = runMcmod(d, "lock", "release", "delete", "1.21.1", "0.2.0")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var ri domain.ReleaseIndex
-			readJSON(GinkgoT(), filepath.Join(d, "locks/releases/1.21.1.json"), &ri)
-			Expect(ri.Releases).To(HaveLen(1))
-			Expect(ri.Releases[0].Version).To(Equal("0.1.0"))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "releases", "1.21.1.json"), &ri)
+			gomega.Expect(ri.Releases).To(gomega.HaveLen(1))
+			gomega.Expect(ri.Releases[0].Version).To(gomega.Equal("0.1.0"))
 		})
-		It("release delete removes single artifact for one loader", func() {
+		ginkgo.It("release delete removes single artifact for one loader", func() {
 			existing := &domain.ReleaseIndex{
 				Type: "package", PackName: "integration-pack", MinecraftVersion: "1.21.1",
 				Releases: []domain.ReleaseRecord{{
@@ -365,17 +339,17 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 					},
 				}},
 			}
-			os.MkdirAll(filepath.Join(d, "locks/releases"), 0755)
-			writeReleaseIndexFile(d, "1.21.1", existing)
+			gomega.Expect(os.MkdirAll(filepath.Join(d, "locks", "releases"), 0o750)).To(gomega.Succeed())
+			writeReleaseIndexFile(d, existing)
 
 			_, _, err := runMcmod(d, "lock", "release", "delete", "1.21.1", "0.5.0", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var ri domain.ReleaseIndex
-			readJSON(GinkgoT(), filepath.Join(d, "locks/releases/1.21.1.json"), &ri)
-			Expect(ri.Releases[0].Artifact["neoforge"].Client).To(BeEmpty())
-			Expect(ri.Releases[0].Artifact["neoforge"].Server).To(Equal("server.zip"))
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "releases", "1.21.1.json"), &ri)
+			gomega.Expect(ri.Releases[0].Artifact["neoforge"].Client).To(gomega.BeEmpty())
+			gomega.Expect(ri.Releases[0].Artifact["neoforge"].Server).To(gomega.Equal("server.zip"))
 		})
-		It("release delete with --target both removes all artifacts for the loader", func() {
+		ginkgo.It("release delete with --target both removes all artifacts for the loader", func() {
 			existing := &domain.ReleaseIndex{
 				Type: "package", PackName: "integration-pack", MinecraftVersion: "1.21.1",
 				Releases: []domain.ReleaseRecord{{
@@ -385,65 +359,66 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 					},
 				}},
 			}
-			os.MkdirAll(filepath.Join(d, "locks/releases"), 0755)
-			writeReleaseIndexFile(d, "1.21.1", existing)
+			gomega.Expect(os.MkdirAll(filepath.Join(d, "locks", "releases"), 0o750)).To(gomega.Succeed())
+			writeReleaseIndexFile(d, existing)
 
 			_, _, err := runMcmod(d, "lock", "release", "delete", "1.21.1", "0.6.0", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			var ri domain.ReleaseIndex
-			readJSON(GinkgoT(), filepath.Join(d, "locks/releases/1.21.1.json"), &ri)
-			Expect(ri.Releases[0].Artifact["neoforge"].Client).To(BeEmpty())
-			Expect(ri.Releases[0].Artifact["neoforge"].Server).To(BeEmpty())
+			readJSON(ginkgo.GinkgoT(), filepath.Join(d, "locks", "releases", "1.21.1.json"), &ri)
+			gomega.Expect(ri.Releases[0].Artifact["neoforge"].Client).To(gomega.BeEmpty())
+			gomega.Expect(ri.Releases[0].Artifact["neoforge"].Server).To(gomega.BeEmpty())
 		})
-		It("release delete fails for unknown version", func() {
+		ginkgo.It("release delete fails for unknown version", func() {
 			_, _, err := runMcmod(d, "lock", "release", "delete", "1.21.1", "99.99.99")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
-		It("release delete fails when index missing", func() {
+		ginkgo.It("release delete fails when index missing", func() {
 			_, _, err := runMcmod(d, "lock", "release", "delete", "1.21.1", "0.1.0")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
 	})
 
 	// ============== I05: validate lock file with real lock ==============
-	Describe("I05: validate lock with real lock", func() {
-		It("accepts a real lock file", func() {
+	ginkgo.Describe("I05: validate lock with real lock", func() {
+		ginkgo.It("accepts a real lock file", func() {
 			makeRealPackSpec(d)
 			makeRealLockForBuild(d)
-			stdout, _, err := runMcmod(d, "validate", "--lock", filepath.Join(d, "locks/dependencies/1.21.1-neoforge.json"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("valid"))
+			stdout, _, err := runMcmod(d, "validate", "--lock", filepath.Join(d, "locks", "dependencies", "1.21.1-neoforge.json"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("valid"))
 		})
 	})
 
 	// ============== I06: validate release index with real index ==============
-	Describe("I06: validate release index", func() {
-		It("accepts a real release index", func() {
+	ginkgo.Describe("I06: validate release index", func() {
+		ginkgo.It("accepts a real release index", func() {
 			ri := &domain.ReleaseIndex{
 				Type: "package", PackName: "integration-pack", MinecraftVersion: "1.21.1",
 				Releases: []domain.ReleaseRecord{{Version: "0.1.0", Type: "github-release"}},
 			}
-			os.MkdirAll(filepath.Join(d, "locks/releases"), 0755)
-			writeReleaseIndexFile(d, "1.21.1", ri)
-			stdout, _, err := runMcmod(d, "validate", "--release-index", filepath.Join(d, "locks/releases/1.21.1.json"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("valid"))
+			gomega.Expect(os.MkdirAll(filepath.Join(d, "locks", "releases"), 0o750)).To(gomega.Succeed())
+			writeReleaseIndexFile(d, ri)
+			stdout, _, err := runMcmod(d, "validate", "--release-index", filepath.Join(d, "locks", "releases", "1.21.1.json"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("valid"))
 		})
 	})
 
 	// ============== I07: build with real lock + cache ==============
-	Describe("I07: build with real lock + seeded cache", func() {
-		BeforeEach(func() {
+	ginkgo.Describe("I07: build with real lock + seeded cache", func() {
+		ginkgo.BeforeEach(func() {
 			makeRealPackSpec(d)
 			makeRealLockForBuild(d)
 			seedBuildCache(d)
 		})
-		It("build with default target produces both client and server zips", func() {
+		ginkgo.It("build with default target produces both client and server zips", func() {
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge")
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			// Two zips must exist in releases/v0.1.0/
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
-			Expect(files).To(HaveLen(2))
+			files, ignoredErr445 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
+			gomega.Expect(ignoredErr445).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(2))
 			var hasClient, hasServer bool
 			for _, f := range files {
 				name := filepath.Base(f)
@@ -454,64 +429,69 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 					hasServer = true
 				}
 			}
-			Expect(hasClient).To(BeTrue(), "client zip missing")
-			Expect(hasServer).To(BeTrue(), "server zip missing")
+			gomega.Expect(hasClient).To(gomega.BeTrue(), "client zip missing")
+			gomega.Expect(hasServer).To(gomega.BeTrue(), "server zip missing")
 		})
-		It("build with --target client produces only client zip", func() {
+		ginkgo.It("build with --target client produces only client zip", func() {
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
-			Expect(files).To(HaveLen(1))
-			Expect(filepath.Base(files[0])).To(ContainSubstring("client"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			files, ignoredErr463 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
+			gomega.Expect(ignoredErr463).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(1))
+			gomega.Expect(filepath.Base(files[0])).To(gomega.ContainSubstring("client"))
 		})
-		It("build with --target server produces only server zip", func() {
+		ginkgo.It("build with --target server produces only server zip", func() {
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
-			Expect(files).To(HaveLen(1))
-			Expect(filepath.Base(files[0])).To(ContainSubstring("server"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			files, ignoredErr470 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
+			gomega.Expect(ignoredErr470).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(1))
+			gomega.Expect(filepath.Base(files[0])).To(gomega.ContainSubstring("server"))
 		})
-		It("client zip contains shared + client mods", func() {
+		ginkgo.It("client zip contains shared + client mods", func() {
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "client")
-			Expect(err).NotTo(HaveOccurred())
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*client.zip"))
-			Expect(files).To(HaveLen(1))
-			Expect(zipHasEntry(files[0], "mods/create-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasEntry(files[0], "mods/jei-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasEntry(files[0], "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(BeFalse())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			files, ignoredErr477 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*client.zip"))
+			gomega.Expect(ignoredErr477).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(1))
+			gomega.Expect(zipHasEntry(files[0], "mods/create-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasEntry(files[0], "mods/jei-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasEntry(files[0], "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(gomega.BeFalse())
 		})
-		It("server zip contains shared + server mods", func() {
+		ginkgo.It("server zip contains shared + server mods", func() {
 			_, _, err := runMcmod(d, "build", "1.21.1", "neoforge", "--target", "server")
-			Expect(err).NotTo(HaveOccurred())
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*server.zip"))
-			Expect(files).To(HaveLen(1))
-			Expect(zipHasEntry(files[0], "mods/create-1.21.1-neoforge.jar")).To(BeTrue())
-			Expect(zipHasEntry(files[0], "mods/jei-1.21.1-neoforge.jar")).To(BeFalse())
-			Expect(zipHasEntry(files[0], "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(BeTrue())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			files, ignoredErr486 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*server.zip"))
+			gomega.Expect(ignoredErr486).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(1))
+			gomega.Expect(zipHasEntry(files[0], "mods/create-1.21.1-neoforge.jar")).To(gomega.BeTrue())
+			gomega.Expect(zipHasEntry(files[0], "mods/jei-1.21.1-neoforge.jar")).To(gomega.BeFalse())
+			gomega.Expect(zipHasEntry(files[0], "mods/serverenhancedmod-1.21.1-neoforge.jar")).To(gomega.BeTrue())
 		})
-		It("build fails with hint when lock missing", func() {
-			os.RemoveAll(filepath.Join(d, "locks"))
+		ginkgo.It("build fails with hint when lock missing", func() {
+			gomega.Expect(os.RemoveAll(filepath.Join(d, "locks"))).To(gomega.Succeed())
 			_, stderr, err := runMcmod(d, "build", "1.21.1", "neoforge")
 			_ = err
-			Expect(stderr).To(ContainSubstring("hint"))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("hint"))
 		})
-		It("build fails with hint when spec missing", func() {
-			os.Remove(filepath.Join(d, "packspec.json"))
+		ginkgo.It("build fails with hint when spec missing", func() {
+			gomega.Expect(os.Remove(filepath.Join(d, "packspec.json"))).To(gomega.Succeed())
 			_, stderr, err := runMcmod(d, "build", "1.21.1", "neoforge")
-			Expect(err).To(HaveOccurred())
-			Expect(stderr).To(ContainSubstring("hint"))
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(stderr).To(gomega.ContainSubstring("hint"))
 		})
 	})
 
 	// ============== I08: build with multi-loader spec ==============
-	Describe("I08: build with multi-loader spec", func() {
-		It("build iterates every loader in packspec", func() {
+	ginkgo.Describe("I08: build with multi-loader spec", func() {
+		ginkgo.It("build iterates every loader in packspec", func() {
 			makeRealPackSpec(d)
 			// Add fabric loader + fabric lock + fabric cache
 			specPath := filepath.Join(d, "packspec.json")
-			data, _ := os.ReadFile(specPath)
-			var spec map[string]interface{}
-			Expect(json.Unmarshal(data, &spec)).To(Succeed())
+			data, ignoredErr512 := os.ReadFile(specPath)
+			gomega.Expect(ignoredErr512).NotTo(gomega.HaveOccurred())
+			var spec map[string]any
+			gomega.Expect(json.Unmarshal(data, &spec)).To(gomega.Succeed())
 			spec["loaderName"] = []string{"neoforge:21.1.219", "fabric:1.21.123"}
 			writeJSON(specPath, spec)
 
@@ -526,41 +506,43 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 			writeLockFile(d, "1.21.1", "fabric", fabricLock)
 			makeRealLockForBuild(d)
 			seedBuildCache(d)
-			seedCachedJar(filepath.Join(d, ".mcmod/cache/curseforge/328085/5812340/create-1.21.1-fabric.jar"))
+			seedCachedJar(filepath.Join(d, ".mcmod", "cache", "curseforge", "328085", "5812340", "create-1.21.1-fabric.jar"))
 
 			_, _, err := runMcmod(d, "build", "1.21.1")
-			Expect(err).NotTo(HaveOccurred())
-			files, _ := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
-			Expect(files).To(HaveLen(4), "expected 4 zips (2 loaders x 2 targets)")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			files, ignoredErr533 := filepath.Glob(filepath.Join(d, "releases", "v0.1.0", "*.zip"))
+			gomega.Expect(ignoredErr533).NotTo(gomega.HaveOccurred())
+			gomega.Expect(files).To(gomega.HaveLen(4), "expected 4 zips (2 loaders x 2 targets)")
 		})
 	})
 
 	// ============== I09: config + set round-trip (project-local) ==============
-	Describe("I09: config + set isolation", func() {
-		It("set cf-key --project writes .mcmod/config.json in temp dir only", func() {
+	ginkgo.Describe("I09: config + set isolation", func() {
+		ginkgo.It("set cf-key --project writes .mcmod/config.json in temp dir only", func() {
 			_, _, err := runMcmod(d, "set", "cf-key", "integration-test-key", "--project")
-			Expect(err).NotTo(HaveOccurred())
-			data, err := os.ReadFile(filepath.Join(d, ".mcmod/config.json"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(data)).To(ContainSubstring("integration-test-key"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			data, err := os.ReadFile(filepath.Join(d, ".mcmod", "config.json"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(string(data)).To(gomega.ContainSubstring("integration-test-key"))
 		})
-		It("set cf-key without --project writes the project config", func() {
+		ginkgo.It("set cf-key without --project writes the project config", func() {
 			_, _, err := runMcmod(d, "set", "cf-key", "userkey")
-			Expect(err).NotTo(HaveOccurred())
-			_, err = os.Stat(filepath.Join(d, ".mcmod/config.json"))
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			_, err = os.Stat(filepath.Join(d, ".mcmod", "config.json"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		})
-		It("config reflects the key set via set --project", func() {
-			_, _, _ = runMcmod(d, "set", "cf-key", "reflected-key", "--project")
+		ginkgo.It("config reflects the key set via set --project", func() {
+			_, _, setErr := runMcmod(d, "set", "cf-key", "reflected-key", "--project")
+			gomega.Expect(setErr).To(gomega.Succeed())
 			stdout, _, err := runMcmod(d, "config")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stdout).To(ContainSubstring("reflected-key"))
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(stdout).To(gomega.ContainSubstring("reflected-key"))
 		})
 	})
 
 	// ============== I10: validate/release/--help end-to-end ==============
-	Describe("I10: --help outputs for every subcommand", func() {
-		It("all subcommands accept --help", func() {
+	ginkgo.Describe("I10: --help outputs for every subcommand", func() {
+		ginkgo.It("all subcommands accept --help", func() {
 			commands := [][]string{
 				{"--help"},
 				{"help"},
@@ -586,29 +568,29 @@ var _ = Describe("Integration: real packspec + build pipeline", func() {
 			}
 			for _, args := range commands {
 				_, _, err := runMcmod(d, args...)
-				Expect(err).NotTo(HaveOccurred(), "command %v", args)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred(), "command %v", args)
 			}
 		})
 	})
 
 	// ============== I11: error paths end-to-end ==============
-	Describe("I11: error paths end-to-end", func() {
-		It("unknown command fails", func() {
+	ginkgo.Describe("I11: error paths end-to-end", func() {
+		ginkgo.It("unknown command fails", func() {
 			_, _, err := runMcmod(d, "unknown-command-xyz")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
-		It("lock without spec fails", func() {
+		ginkgo.It("lock without spec fails", func() {
 			_, _, err := runMcmod(d, "lock", "1.21.1", "neoforge")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
-		It("validate in empty dir fails with hint", func() {
+		ginkgo.It("validate in empty dir fails with hint", func() {
 			_, stderr, err := runMcmod(d, "validate")
-			Expect(err).To(HaveOccurred())
-			Expect(stderr).To(ContainSubstring("hint"))
+			gomega.Expect(err).To(gomega.HaveOccurred())
+			gomega.Expect(stderr).To(gomega.ContainSubstring("hint"))
 		})
-		It("lock release list with no index fails", func() {
+		ginkgo.It("lock release list with no index fails", func() {
 			_, _, err := runMcmod(d, "lock", "release", "list", "1.21.1")
-			Expect(err).To(HaveOccurred())
+			gomega.Expect(err).To(gomega.HaveOccurred())
 		})
 	})
 })

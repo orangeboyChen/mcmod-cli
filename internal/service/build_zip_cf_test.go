@@ -13,16 +13,16 @@ import (
 	"runtime"
 	"strings"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	ginkgo "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
 )
 
 const cfLocalModKey = "local"
 
-var _ = Describe("buildCurseForgeManifest", func() {
-	It("filters to shared+client curseforge mods with modId/fileId and sorts by projectID", func() {
+var _ = ginkgo.Describe("buildCurseForgeManifest", func() {
+	ginkgo.It("filters to shared+client curseforge mods with modId/fileId and sorts by projectID", func() {
 		spec := &domain.PackSpec{
 			PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1",
 			Author: "tester", LoaderName: []string{"neoforge:1.0"},
@@ -39,40 +39,40 @@ var _ = Describe("buildCurseForgeManifest", func() {
 		}
 		bc := &buildContext{Spec: spec, Lock: lock, McVersion: "1.21.1", Loader: "neoforge", LoaderVersion: "1.0"}
 		m, refs, skipped := bc.buildCurseForgeManifest()
-		Expect(m.Name).To(Equal("p"))
-		Expect(m.Version).To(Equal("0.1.0"))
-		Expect(m.Author).To(Equal("tester"))
-		Expect(m.Minecraft.Version).To(Equal("1.21.1"))
-		Expect(m.Minecraft.ModLoaders).To(HaveLen(1))
-		Expect(m.Minecraft.ModLoaders[0].ID).To(Equal("neoforge-1.0"))
-		Expect(m.Minecraft.ModLoaders[0].Primary).To(BeTrue())
-		Expect(m.Overrides).To(Equal("overrides"))
-		Expect(m.ManifestType).To(Equal("minecraftModpack"))
-		Expect(m.ManifestVersion).To(Equal(1))
-		Expect(m.Files).To(HaveLen(2))
+		gomega.Expect(m.Name).To(gomega.Equal("p"))
+		gomega.Expect(m.Version).To(gomega.Equal("0.1.0"))
+		gomega.Expect(m.Author).To(gomega.Equal("tester"))
+		gomega.Expect(m.Minecraft.Version).To(gomega.Equal("1.21.1"))
+		gomega.Expect(m.Minecraft.ModLoaders).To(gomega.HaveLen(1))
+		gomega.Expect(m.Minecraft.ModLoaders[0].ID).To(gomega.Equal("neoforge-1.0"))
+		gomega.Expect(m.Minecraft.ModLoaders[0].Primary).To(gomega.BeTrue())
+		gomega.Expect(m.Overrides).To(gomega.Equal("overrides"))
+		gomega.Expect(m.ManifestType).To(gomega.Equal("minecraftModpack"))
+		gomega.Expect(m.ManifestVersion).To(gomega.Equal(1))
+		gomega.Expect(m.Files).To(gomega.HaveLen(2))
 		// Sorted by projectID asc.
-		Expect(m.Files[0].ProjectID).To(Equal(100))
-		Expect(m.Files[1].ProjectID).To(Equal(200))
-		Expect(refs).To(HaveLen(2))
+		gomega.Expect(m.Files[0].ProjectID).To(gomega.Equal(100))
+		gomega.Expect(m.Files[1].ProjectID).To(gomega.Equal(200))
+		gomega.Expect(refs).To(gomega.HaveLen(2))
 		// "c" is server-scope and silently omitted (CF publishes client only).
 		// "d" and "e" are reported as skipped because they are non-cf or
 		// modid-less.
-		Expect(skipped).To(ConsistOf("d", "e"))
+		gomega.Expect(skipped).To(gomega.ConsistOf("d", "e"))
 	})
 
-	It("uses '0' suffix for loader id when loader version is empty", func() {
+	ginkgo.It("uses '0' suffix for loader id when loader version is empty", func() {
 		bc := &buildContext{
 			Spec:      &domain.PackSpec{PackName: "p", PackVersion: "0.1.0"},
 			Lock:      &domain.PackLock{Mods: map[string]domain.LockedMod{}},
 			McVersion: "1.21.1", Loader: "fabric", LoaderVersion: "",
 		}
 		m, _, _ := bc.buildCurseForgeManifest()
-		Expect(m.Minecraft.ModLoaders[0].ID).To(Equal("fabric-0"))
+		gomega.Expect(m.Minecraft.ModLoaders[0].ID).To(gomega.Equal("fabric-0"))
 	})
 })
 
-var _ = Describe("renderCurseForgeModlistHTML", func() {
-	It("escapes mod names and links by projectID", func() {
+var _ = ginkgo.Describe("renderCurseForgeModlistHTML", func() {
+	ginkgo.It("escapes mod names and links by projectID", func() {
 		m := curseforgeManifest{
 			Name: "pack", Version: "1.2.3", Author: "a <b>",
 			Minecraft: curseforgeMinecraft{Version: "1.21.1", ModLoaders: []curseforgeModLoaderID{{ID: "neoforge-1.0", Primary: true}}},
@@ -82,28 +82,29 @@ var _ = Describe("renderCurseForgeModlistHTML", func() {
 			{Key: "k2", Name: "", Version: "", ProjectID: 7},
 		}
 		html := renderCurseForgeModlistHTML(m, refs)
-		Expect(html).To(ContainSubstring("Foo &amp; &lt;Bar&gt;"))
-		Expect(html).To(ContainSubstring("a &lt;b&gt;"))
-		Expect(html).To(ContainSubstring("https://www.curseforge.com/minecraft/mc-mods/42"))
-		Expect(html).To(ContainSubstring("https://www.curseforge.com/minecraft/mc-mods/7"))
+		gomega.Expect(html).To(gomega.ContainSubstring("Foo &amp; &lt;Bar&gt;"))
+		gomega.Expect(html).To(gomega.ContainSubstring("a &lt;b&gt;"))
+		gomega.Expect(html).To(gomega.ContainSubstring("https://www.curseforge.com/minecraft/mc-mods/42"))
+		gomega.Expect(html).To(gomega.ContainSubstring("https://www.curseforge.com/minecraft/mc-mods/7"))
 		// Empty name falls back to key.
-		Expect(html).To(ContainSubstring("k2"))
+		gomega.Expect(html).To(gomega.ContainSubstring("k2"))
 		// Empty version renders as "?".
-		Expect(html).To(ContainSubstring("Foo &amp; &lt;Bar&gt;</a> (1.0)"))
-		Expect(html).To(ContainSubstring("k2</a> (?)"))
+		gomega.Expect(html).To(gomega.ContainSubstring("Foo &amp; &lt;Bar&gt;</a> (1.0)"))
+		gomega.Expect(html).To(gomega.ContainSubstring("k2</a> (?)"))
 	})
 })
 
-var _ = Describe("BuildArtifactCF end-to-end", func() {
-	It("writes only manifest, modlist, and overrides for CurseForge mods", func() {
-		dir := GinkgoT().TempDir()
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { restoreCFTestDir(wd) })
+var _ = ginkgo.Describe("BuildArtifactCF end-to-end", func() {
+	ginkgo.It("writes only manifest, modlist, and overrides for CurseForge mods", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		wd, getwdErr100 := os.Getwd()
+		gomega.Expect(getwdErr100).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreCFTestDir(wd) })
 
 		for _, item := range []struct{ modID, fileID string }{{"100", "1001"}, {"200", "2002"}, {"300", "3003"}} {
 			cacheDir := filepath.Join(".mcmod", "cache", "curseforge", item.modID, item.fileID)
-			Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
+			gomega.Expect(os.MkdirAll(cacheDir, 0o755)).To(gomega.Succeed())
 			writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
 		}
 
@@ -120,59 +121,59 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 			},
 		}
 		out, err := BuildArtifactCF(spec, lock, "1.21.1", true)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(out).To(ContainSubstring("releases"))
-		Expect(out).To(HaveSuffix("-cf.zip"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out).To(gomega.ContainSubstring("releases"))
+		gomega.Expect(out).To(gomega.HaveSuffix("-cf.zip"))
 
 		r, err := zip.OpenReader(out)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = r.Close() })
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(r.Close()).To(gomega.Succeed()) })
 
 		// Top-level entries: manifest.json, modlist.html, overrides/...
 		names := map[string]bool{}
 		for _, f := range r.File {
 			names[f.Name] = true
 		}
-		Expect(names).To(HaveKey("manifest.json"))
-		Expect(names).To(HaveKey("modlist.html"))
-		Expect(names).NotTo(HaveKey("overrides/mods/github-mod/a.jar"))
-		Expect(names).NotTo(HaveKey("mods/a.jar"))
+		gomega.Expect(names).To(gomega.HaveKey("manifest.json"))
+		gomega.Expect(names).To(gomega.HaveKey("modlist.html"))
+		gomega.Expect(names).NotTo(gomega.HaveKey("overrides/mods/github-mod/a.jar"))
+		gomega.Expect(names).NotTo(gomega.HaveKey("mods/a.jar"))
 		// Server-scope mod is omitted from the manifest.
 		manifestBytes := readZipEntry(r, "manifest.json")
 		var m curseforgeManifest
-		Expect(json.Unmarshal(manifestBytes, &m)).To(Succeed())
-		Expect(m.Files).To(HaveLen(2))
+		gomega.Expect(json.Unmarshal(manifestBytes, &m)).To(gomega.Succeed())
+		gomega.Expect(m.Files).To(gomega.HaveLen(2))
 		ids := []int{m.Files[0].ProjectID, m.Files[1].ProjectID}
-		Expect(ids).To(ConsistOf(100, 200))
+		gomega.Expect(ids).To(gomega.ConsistOf(100, 200))
 
 		// modlist.html lists the client and shared CurseForge mods.
 		htmlBytes := readZipEntry(r, "modlist.html")
 		html := string(htmlBytes)
-		Expect(html).To(ContainSubstring("<!DOCTYPE html>"))
-		Expect(html).To(ContainSubstring("Shared"))
-		Expect(html).To(ContainSubstring("Client"))
-		Expect(html).NotTo(ContainSubstring("Server"))
+		gomega.Expect(html).To(gomega.ContainSubstring("<!DOCTYPE html>"))
+		gomega.Expect(html).To(gomega.ContainSubstring("Shared"))
+		gomega.Expect(html).To(gomega.ContainSubstring("Client"))
+		gomega.Expect(html).NotTo(gomega.ContainSubstring("Server"))
 	})
 
-	It("rejects a mixed-source pack before writing an artifact", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("rejects a mixed-source pack before writing an artifact", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		wd, err := os.Getwd()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { restoreCFTestDir(wd) })
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreCFTestDir(wd) })
 		spec := &domain.PackSpec{PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1", LoaderName: []string{"neoforge:1.0"}}
 		lock := &domain.PackLock{Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1", Mods: map[string]domain.LockedMod{
 			"cf":          {Scope: "shared", Source: domain.LockedSource{Type: "curseforge", ModID: 1, FileID: 2, FileName: "cf.jar"}},
 			cfLocalModKey: {Scope: "client", Source: domain.LockedSource{Type: domain.SourceLocal, Path: "local.jar"}},
 		}}
 		out, err := BuildArtifactCF(spec, lock, "1.21.1", true)
-		Expect(err).To(MatchError(ContainSubstring("client mod(s) cannot be represented in manifest: local")))
-		Expect(out).To(BeEmpty())
-		Expect(filepath.Join("releases", "v0.1.0", "p-1.21.1-neoforge-1.0-cf.zip")).NotTo(BeAnExistingFile())
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("client mod(s) cannot be represented in manifest: local")))
+		gomega.Expect(out).To(gomega.BeEmpty())
+		gomega.Expect(filepath.Join("releases", "v0.1.0", "p-1.21.1-neoforge-1.0-cf.zip")).NotTo(gomega.BeAnExistingFile())
 	})
 
-	It("rejects a fresh build when the target zip already exists and force is false", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("rejects a fresh build when the target zip already exists and force is false", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		spec := &domain.PackSpec{PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1", LoaderName: []string{"neoforge:1.0"}}
 		lock := &domain.PackLock{
 			Loader: "neoforge", LoaderVersion: "1.0", MinecraftVersion: "1.21.1",
@@ -180,23 +181,24 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 				"a": {Name: "A", Scope: "shared", Source: domain.LockedSource{Type: "curseforge", ModID: 1, FileID: 2, FileName: "a.jar"}},
 			},
 		}
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { restoreCFTestDir(wd) })
+		wd, getwdErr183 := os.Getwd()
+		gomega.Expect(getwdErr183).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreCFTestDir(wd) })
 		cacheDir := filepath.Join(".mcmod", "cache", "curseforge", "1", "2")
-		Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
+		gomega.Expect(os.MkdirAll(cacheDir, 0o755)).To(gomega.Succeed())
 		writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
 
 		_, err := BuildArtifactCF(spec, lock, "1.21.1", true)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		// Second run without force should fail.
 		_, err = BuildArtifactCF(spec, lock, "1.21.1", false)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("already exists"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("already exists"))
 	})
 
-	It("errors when no curseforge-sourced mods are present in the lock", func() {
-		dir := GinkgoT().TempDir()
+	ginkgo.It("errors when no curseforge-sourced mods are present in the lock", func() {
+		dir := ginkgo.GinkgoT().TempDir()
 		jar := filepath.Join(dir, "a.jar")
 		writeValidTestJar(jar)
 		spec := &domain.PackSpec{PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1", LoaderName: []string{"neoforge:1.0"}}
@@ -206,23 +208,24 @@ var _ = Describe("BuildArtifactCF end-to-end", func() {
 				"gh": {Name: "GH", Scope: "shared", Source: domain.LockedSource{Type: "github-release", Repo: "o/r", Tag: "v1", AssetName: "a.jar"}},
 			},
 		}
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { restoreCFTestDir(wd) })
+		wd, getwdErr209 := os.Getwd()
+		gomega.Expect(getwdErr209).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreCFTestDir(wd) })
 		cacheDir := filepath.Join(".mcmod", "cache", "curseforge", "1", "2")
-		Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
+		gomega.Expect(os.MkdirAll(cacheDir, 0o755)).To(gomega.Succeed())
 		writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
 
 		_, err := BuildArtifactCF(spec, lock, "1.21.1", true)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("no curseforge-sourced mods in lock"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no curseforge-sourced mods in lock"))
 	})
 
-	It("returns an error for a nil spec or nil lock", func() {
+	ginkgo.It("returns an error for a nil spec or nil lock", func() {
 		_, err := BuildArtifactCF(nil, &domain.PackLock{Mods: map[string]domain.LockedMod{}}, "1.21.1", true)
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 		_, err = BuildArtifactCF(&domain.PackSpec{}, nil, "1.21.1", true)
-		Expect(err).To(HaveOccurred())
+		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })
 
@@ -231,30 +234,31 @@ func readZipEntry(r *zip.ReadCloser, name string) []byte {
 	for _, f := range r.File {
 		if f.Name == name {
 			rc, err := f.Open()
-			Expect(err).NotTo(HaveOccurred())
-			defer rc.Close()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			data, err := io.ReadAll(rc)
-			Expect(err).NotTo(HaveOccurred())
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rc.Close()).To(gomega.Succeed())
 			return data
 		}
 	}
-	Fail("entry not found: " + name)
+	ginkgo.Fail("entry not found: " + name)
 	return nil
 }
 
-var _ = Describe("BuildArtifactCF overrides", func() {
-	It("copies project-root config/ and resourcepacks/ into overrides/", func() {
-		dir := GinkgoT().TempDir()
-		wd, _ := os.Getwd()
-		Expect(os.Chdir(dir)).To(Succeed())
-		DeferCleanup(func() { restoreCFTestDir(wd) })
+var _ = ginkgo.Describe("BuildArtifactCF overrides", func() {
+	ginkgo.It("copies project-root config/ and resourcepacks/ into overrides/", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		wd, getwdErr248 := os.Getwd()
+		gomega.Expect(getwdErr248).To(gomega.Succeed())
+		gomega.Expect(os.Chdir(dir)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { restoreCFTestDir(wd) })
 
-		Expect(os.MkdirAll("config", 0755)).To(Succeed())
-		Expect(os.WriteFile("config/common.cfg", []byte("cfg"), 0644)).To(Succeed())
-		Expect(os.MkdirAll("resourcepacks", 0755)).To(Succeed())
-		Expect(os.WriteFile("resourcepacks/pack.zip", []byte("rp"), 0644)).To(Succeed())
+		gomega.Expect(os.MkdirAll("config", 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile("config/common.cfg", []byte("cfg"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll("resourcepacks", 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile("resourcepacks/pack.zip", []byte("rp"), 0o644)).To(gomega.Succeed())
 		cacheDir := filepath.Join(".mcmod", "cache", "curseforge", "1", "2")
-		Expect(os.MkdirAll(cacheDir, 0755)).To(Succeed())
+		gomega.Expect(os.MkdirAll(cacheDir, 0o755)).To(gomega.Succeed())
 		writeValidTestJar(filepath.Join(cacheDir, "a.jar"))
 
 		spec := &domain.PackSpec{PackName: "p", PackVersion: "0.1.0", MinecraftVersion: "1.21.1", LoaderName: []string{"neoforge:1.0"}}
@@ -265,29 +269,29 @@ var _ = Describe("BuildArtifactCF overrides", func() {
 			},
 		}
 		out, err := BuildArtifactCF(spec, lock, "1.21.1", true)
-		Expect(err).NotTo(HaveOccurred())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 		r, err := zip.OpenReader(out)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { _ = r.Close() })
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { gomega.Expect(r.Close()).To(gomega.Succeed()) })
 		names := map[string]bool{}
 		for _, f := range r.File {
 			names[f.Name] = true
 		}
-		Expect(names).To(HaveKey("overrides/config/common.cfg"))
-		Expect(names).To(HaveKey("overrides/resourcepacks/pack.zip"))
+		gomega.Expect(names).To(gomega.HaveKey("overrides/config/common.cfg"))
+		gomega.Expect(names).To(gomega.HaveKey("overrides/resourcepacks/pack.zip"))
 	})
 })
 
-var _ = Describe("sortedLockKeys", func() {
-	It("returns keys in alphabetical order regardless of map iteration order", func() {
+var _ = ginkgo.Describe("sortedLockKeys", func() {
+	ginkgo.It("returns keys in alphabetical order regardless of map iteration order", func() {
 		mods := map[string]domain.LockedMod{
 			"zeta":  {},
 			"alpha": {},
 			"mu":    {},
 		}
 		keys := sortedLockKeys(mods)
-		Expect(strings.Join(keys, ",")).To(Equal("alpha,mu,zeta"))
+		gomega.Expect(strings.Join(keys, ",")).To(gomega.Equal("alpha,mu,zeta"))
 	})
 })
 
@@ -299,6 +303,6 @@ func restoreCFTestDir(wd string) {
 		return
 	}
 	_, sourceFile, _, ok := runtime.Caller(callerSkip)
-	Expect(ok).To(BeTrue())
-	Expect(os.Chdir(filepath.Dir(sourceFile))).To(Succeed())
+	gomega.Expect(ok).To(gomega.BeTrue())
+	gomega.Expect(os.Chdir(filepath.Dir(sourceFile))).To(gomega.Succeed())
 }

@@ -2,6 +2,7 @@
 // Created: 2026-12-09
 // Description: Unified downloader entry point.
 
+// Package downloader fetches locked mod jars into the local cache.
 package downloader
 
 import (
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
@@ -25,26 +27,33 @@ const (
 )
 
 var (
-	errMissingURLDownload = errors.New("url source missing URL or fileName")
-	errURLDownloadStatus  = errors.New("URL download failed")
+	errCurseforgeDownloadURLEmptyData     = errors.New("curseforge download-url: empty data")
+	errCurseforgeDownloadURLURLFieldIs    = errors.New("curseforge download-url: url field is empty")
+	errCurseforgeSourceMissingModIDFileID = errors.New("curseforge source missing modId/fileId")
+	errMissingURLDownload                 = errors.New("url source missing URL or fileName")
+	errURLDownloadStatus                  = errors.New("URL download failed")
+	errCurseforgeDownloadReturned         = errors.New("curseforge download returned ")
+	errCurseforgeDownloadURLReturned      = errors.New("curseforge download-url returned ")
+	errGitHubDownloadReturned             = errors.New("github download returned ")
+	errUnsupportedDownloadType            = errors.New("unsupported download type: ")
 )
 
 // Download fetches a file from a URL into the cache directory.
 func Download(src *domain.LockedSource, label string) error {
 	switch src.Type {
-	case "curseforge":
+	case domain.SourceCurseForge:
 		return dlCurseForge(src, label)
-	case "github-release":
+	case domain.SourceGitHubRelease:
 		return dlGitHub(src, label)
-	case "local":
+	case domain.SourceLocal:
 		return nil
-	case "url":
+	case domain.SourceURL:
 		if src.URL == "" || src.FileName == "" {
 			return fmt.Errorf("download URL source: %w", errMissingURLDownload)
 		}
 		return downloadURLToCache(src, label)
 	default:
-		return fmt.Errorf("unsupported download type: %s", src.Type)
+		return fmt.Errorf("%w%s", errUnsupportedDownloadType, src.Type)
 	}
 }
 
@@ -65,11 +74,18 @@ func dlCurseForge(src *domain.LockedSource, label string) error {
 		if src.URL != "" {
 			return downloadCFToCache(src, src.URL, label)
 		}
-		return fmt.Errorf("curseforge source missing modId/fileId")
+		return errCurseforgeSourceMissingModIDFileID
 	}
+	return downloadCurseForgeAPIURL(src, label)
+}
+
+func downloadCurseForgeAPIURL(src *domain.LockedSource, label string) error {
 	key := config.GetCFKey()
 	url := fmt.Sprintf("https://api.curseforge.com/v1/mods/%d/files/%d/download-url", src.ModID, src.FileID)
-	req, _ := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest(http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("create curseforge download-url request: %w", err)
+	}
 	req.Header.Set("X-Api-Key", key)
 	if label != "" {
 		req.Header.Set("X-Netutil-Label", label)
@@ -78,9 +94,13 @@ func dlCurseForge(src *domain.LockedSource, label string) error {
 	if err != nil {
 		return fmt.Errorf("curseforge download-url failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("curseforge download-url returned %d body=%q", resp.StatusCode, readBodyPreview(resp.Body, 512))
+		return fmt.Errorf("%w%d body=%q", errCurseforgeDownloadURLReturned, resp.StatusCode, readBodyPreview(resp.Body, 512))
 	}
 	type DLResp struct {
 		Data json.RawMessage `json:"data"`
@@ -106,11 +126,14 @@ func useCurseForgeDownloadURL() bool {
 }
 
 // downloadCFToCache streams a file from the given URL into the .mcmod/cache
-// directory for the given CF modId/fileId/fileName. It honours the label
+// directory for the given CF modId/fileId/fileName. It honors the label
 // for netutil retry logging and surfaces server error bodies in the failure
 // message.
 func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) error {
-	req, _ := http.NewRequest("GET", downloadURL, nil)
+	req, err := http.NewRequest(http.MethodGet, downloadURL, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("create curseforge download request: %w", err)
+	}
 	if label != "" {
 		req.Header.Set("X-Netutil-Label", label)
 	}
@@ -118,11 +141,15 @@ func downloadCFToCache(src *domain.LockedSource, downloadURL, label string) erro
 	if err != nil {
 		return fmt.Errorf("curseforge download failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("curseforge download returned %d body=%q", resp.StatusCode, readBodyPreview(resp.Body, 512))
+		return fmt.Errorf("%w%d body=%q", errCurseforgeDownloadReturned, resp.StatusCode, readBodyPreview(resp.Body, 512))
 	}
-	path := cache.CurseForgePath(fmt.Sprint(src.ModID), fmt.Sprint(src.FileID), src.FileName)
+	path := cache.CurseForgePath(strconv.Itoa(src.ModID), strconv.Itoa(src.FileID), src.FileName)
 	if _, err := cache.StoreDownload(path, resp.Body); err != nil {
 		return fmt.Errorf("cache curseforge download: %w", err)
 	}
@@ -158,16 +185,20 @@ func downloadURLToCache(src *domain.LockedSource, label string) (retErr error) {
 	return nil
 }
 
-func dlGitHub(src *domain.LockedSource, label string) error {
+func dlGitHub(src *domain.LockedSource, _ string) error {
 	owner, name := parseRepo(src.Repo)
 	assetURL := fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, name, src.Tag, src.AssetName)
 	resp, _, err := netutil.GetWithRetry(http.DefaultClient, assetURL, netutil.DefaultRetry)
 	if err != nil {
 		return fmt.Errorf("github download failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("github download returned %d for %s body=%q", resp.StatusCode, assetURL, readBodyPreview(resp.Body, 512))
+		return fmt.Errorf("%w%d for %s body=%q", errGitHubDownloadReturned, resp.StatusCode, assetURL, readBodyPreview(resp.Body, 512))
 	}
 
 	path := cache.GitHubReleasePath(owner, name, src.Tag, src.AssetName)
@@ -207,7 +238,7 @@ func parseRepo(repo string) (owner, name string) {
 // object. Both are accepted.
 func extractDownloadURL(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
-		return "", fmt.Errorf("curseforge download-url: empty data")
+		return "", errCurseforgeDownloadURLEmptyData
 	}
 	trimmed := string(raw)
 	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
@@ -224,7 +255,7 @@ func extractDownloadURL(raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("curseforge download-url: %w", err)
 	}
 	if obj.URL == "" {
-		return "", fmt.Errorf("curseforge download-url: url field is empty")
+		return "", errCurseforgeDownloadURLURLFieldIs
 	}
 	return obj.URL, nil
 }

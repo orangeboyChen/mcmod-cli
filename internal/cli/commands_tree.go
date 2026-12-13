@@ -18,7 +18,7 @@ func newLockTreeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "tree [<minecraftVersion>] [<loader>]",
 		Short: "Show dependency tree from lock",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			return runTree(args)
 		},
 	}
@@ -28,7 +28,7 @@ func newTreeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "tree [<minecraftVersion>] [<loader>]",
 		Short: "Show dependency tree (alias for lock tree)",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(_ *cobra.Command, args []string) error {
 			return runTree(args)
 		},
 	}
@@ -39,8 +39,8 @@ func newTreeCmd() *cobra.Command {
 // pair. It is shared by `mcmod tree` and `mcmod lock tree` so the spec 7.6
 // and 7.3.9 behavior stays consistent.
 func runTree(args []string) error {
-	mcVersion := "1.21.1"
-	loader := "neoforge"
+	mcVersion := defaultMCVersion
+	loader := defaultLoaderName
 	var spec *domain.PackSpec
 	if s, err := domain.ReadPackSpec("."); err == nil {
 		spec = s
@@ -62,7 +62,7 @@ func runTree(args []string) error {
 		loaders = domain.DefaultLoaders(*spec)
 	}
 	if len(loaders) == 0 {
-		loaders = []string{"neoforge"}
+		loaders = []string{defaultLoaderName}
 	}
 	failed := false
 	for _, l := range loaders {
@@ -77,7 +77,7 @@ func runTree(args []string) error {
 		fmt.Print(service.FormatTree(tree))
 	}
 	if failed {
-		return fmt.Errorf("tree failed for one or more loaders")
+		return errTreeFailedForOneOrMore
 	}
 	return nil
 }

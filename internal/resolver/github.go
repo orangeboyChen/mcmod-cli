@@ -21,90 +21,119 @@ const GHAPI = "https://api.github.com"
 // ResolveGitHubRelease resolves a GitHub release asset matching the given pattern.
 func ResolveGitHubRelease(repo, tag, assetPattern, mcVersion, loader string, modKey ...string) (*domain.LockedSource, error) {
 	modLabel := strings.Join(modKey, " ")
+	replacedTag, err := resolveReleaseTag(repo, strings.ReplaceAll(tag, "{mcVersion}", mcVersion), modLabel)
+	if err != nil {
+		return nil, err
+	}
+	final := strings.ReplaceAll(assetPattern, "{tag}", replacedTag)
+	final = strings.ReplaceAll(final, "{mcVersion}", mcVersion)
+	final = strings.ReplaceAll(final, "{loader}", loader)
+	final, err = resolveReleaseAsset(repo, replacedTag, final)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.LockedSource{
+		Type: domain.SourceGitHubRelease, Repo: repo, Tag: replacedTag,
+		AssetName: final, FileName: final,
+	}, nil
+}
+
+func resolveReleaseTag(repo, tag, modLabel string) (string, error) {
+	if !strings.Contains(tag, "*") {
+		return tag, nil
+	}
 	labelHTTP := func(req *http.Request) {
 		if modLabel != "" {
 			req.Header.Set("X-Netutil-Label", modLabel)
 		}
 	}
-	replacedTag := strings.ReplaceAll(tag, "{mcVersion}", mcVersion)
-	if strings.Contains(replacedTag, "*") {
-		url := fmt.Sprintf("%s/repos/%s/releases", GHAPI, repo)
-		req, _ := http.NewRequest("GET", url, nil)
-		labelHTTP(req)
-		resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
-		if err != nil {
-			return nil, fmt.Errorf("github releases list failed: %w", err)
+	url := fmt.Sprintf("%s/repos/%s/releases", GHAPI, repo)
+	req, reqErr := http.NewRequest("GET", url, http.NoBody)
+	if reqErr != nil {
+		return "", fmt.Errorf("create HTTP request: %w", reqErr)
+	}
+	labelHTTP(req)
+	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
+	if err != nil {
+		return "", fmt.Errorf("github releases list failed: %w", err)
+	}
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
 		}
-		defer resp.Body.Close()
+	}()
 
-		type Rel struct {
-			Tag string `json:"tag_name"`
-		}
-		var rels []Rel
-		if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
-			return nil, fmt.Errorf("decode failed: %w", err)
-		}
-
-		ptn := regexp.QuoteMeta(replacedTag)
-		ptn = strings.ReplaceAll(ptn, `\*`, ".*")
-		rg, _ := regexp.Compile("^" + ptn + "$")
-		for _, rel := range rels {
-			if rg.MatchString(rel.Tag) {
-				replacedTag = rel.Tag
-				break
-			}
-		}
+	type Rel struct {
+		Tag string `json:"tag_name"`
+	}
+	var rels []Rel
+	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
+		return "", fmt.Errorf("decode failed: %w", err)
 	}
 
-	final := assetPattern
-	final = strings.ReplaceAll(final, "{tag}", replacedTag)
-	final = strings.ReplaceAll(final, "{mcVersion}", mcVersion)
-	final = strings.ReplaceAll(final, "{loader}", loader)
+	ptn := regexp.QuoteMeta(tag)
+	ptn = strings.ReplaceAll(ptn, `\*`, ".*")
+	rg, err := regexp.Compile("^" + ptn + "$")
+	if err != nil {
+		return "", fmt.Errorf("compile release tag pattern: %w", err)
+	}
+	for _, rel := range rels {
+		if rg.MatchString(rel.Tag) {
+			tag = rel.Tag
+			break
+		}
+	}
+	return tag, nil
+}
 
+func resolveReleaseAsset(repo, tag, final string) (string, error) {
 	// If the asset name still contains a wildcard we need to pick the actual
 	// asset that the release exposes. The tag-wildcard branch above already
 	// resolved a concrete release; fetch its asset list and match the pattern.
-	if strings.Contains(final, "*") {
-		assets, err := listReleaseAssets(repo, replacedTag)
-		if err != nil {
-			return nil, fmt.Errorf("github assets list failed: %w", err)
-		}
-		ptn := strings.ReplaceAll(regexp.QuoteMeta(final), `\*`, ".*")
-		rg, err := regexp.Compile("^" + ptn + "$")
-		if err != nil {
-			return nil, fmt.Errorf("github asset pattern %q invalid: %w", final, err)
-		}
-		matched := ""
-		for _, name := range assets {
-			if rg.MatchString(name) {
-				matched = name
-				break
-			}
-		}
-		if matched == "" {
-			return nil, fmt.Errorf("github release %s has no asset matching %q", replacedTag, final)
-		}
-		final = matched
+	if !strings.Contains(final, "*") {
+		return final, nil
 	}
-
-	return &domain.LockedSource{
-		Type: "github-release", Repo: repo, Tag: replacedTag,
-		AssetName: final, FileName: final,
-	}, nil
+	assets, err := listReleaseAssets(repo, tag)
+	if err != nil {
+		return "", fmt.Errorf("github assets list failed: %w", err)
+	}
+	ptn := strings.ReplaceAll(regexp.QuoteMeta(final), `\*`, ".*")
+	rg, err := regexp.Compile("^" + ptn + "$")
+	if err != nil {
+		return "", fmt.Errorf("github asset pattern %q invalid: %w", final, err)
+	}
+	matched := ""
+	for _, name := range assets {
+		if rg.MatchString(name) {
+			matched = name
+			break
+		}
+	}
+	if matched == "" {
+		return "", fmt.Errorf("%w%s has no asset matching %q", errGitHubRelease, tag, final)
+	}
+	return matched, nil
 }
 
 // listReleaseAssets returns the names of every asset attached to the given
 // release tag, falling back to an empty slice on any error.
 func listReleaseAssets(repo, tag string) ([]string, error) {
 	url := fmt.Sprintf("%s/repos/%s/releases/tags/%s", GHAPI, repo, tag)
-	req, _ := http.NewRequest("GET", url, nil)
+	req, reqErr := http.NewRequest("GET", url, http.NoBody)
+	if reqErr != nil {
+		return nil, fmt.Errorf("create HTTP request: %w", reqErr)
+	}
 	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			netutil.Logf("close HTTP response: %v", closeErr)
+		}
+	}()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("github release %s returned %d", tag, resp.StatusCode)
+		return nil, fmt.Errorf("%w%s returned %d", errGitHubRelease, tag, resp.StatusCode)
 	}
 	type Asset struct {
 		Name string `json:"name"`
@@ -138,5 +167,5 @@ func matchAssetName(assets []string, pattern string) (string, error) {
 			return a, nil
 		}
 	}
-	return "", fmt.Errorf("no asset matches %q", pattern)
+	return "", fmt.Errorf("%w%q", errNoAssetMatches, pattern)
 }

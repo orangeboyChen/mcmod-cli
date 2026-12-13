@@ -1,5 +1,5 @@
 // File: internal/domain/store.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Lock file and release index read/write per spec section 5-6.
 
 package domain
@@ -12,14 +12,14 @@ import (
 	"strings"
 )
 
-// LocksDir is the directory containing lock files.
-const LocksDir = "locks"
-
-// DependenciesDir is the directory containing dependency locks.
-const DependenciesDir = "locks/dependencies"
-
-// ReleasesDir is the directory containing release indexes.
-const ReleasesDir = "locks/releases"
+const (
+	// LocksDir is the directory containing lock files.
+	LocksDir = "locks"
+	// DependenciesDir is the directory containing dependency locks.
+	DependenciesDir = "locks/dependencies"
+	// ReleasesDir is the directory containing release indexes.
+	ReleasesDir = "locks/releases"
+)
 
 // LockFilePath returns the path for a dependency lock file.
 func LockFilePath(mcVersion, loader string) string {
@@ -46,14 +46,14 @@ func ReadLockFile(path string) (*PackLock, error) {
 
 // WriteLockFile writes a lock file to the given full path.
 func WriteLockFile(path string, lf *PackLock) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(lf, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // ReadReleaseIndex reads and parses a release index file by full path.
@@ -71,14 +71,14 @@ func ReadReleaseIndex(path string) (*ReleaseIndex, error) {
 
 // WriteReleaseIndex writes a release index file to the given full path.
 func WriteReleaseIndex(path string, ri *ReleaseIndex) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(ri, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // FileStore provides file-based access to packspec, lock, and release index.
@@ -112,14 +112,14 @@ func (s *FileStore) LoadSpec() (PackSpec, error) {
 // SaveLock writes a dependency lock file. path is relative to Root.
 func (s *FileStore) SaveLock(mcVersion, loader string, lock PackLock) error {
 	path := filepath.Join(s.Root, LockFilePath(mcVersion, loader))
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(lock, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // LoadLock reads a dependency lock file with legacy path fallback.
@@ -142,49 +142,50 @@ func (s *FileStore) LoadLock(mcVersion, loader string) (*PackLock, error) {
 		}
 	}
 
-	// Single-candidate: loaderless directory
-	loaderlessPath := filepath.Join(s.Root, "locks", "dependencies", mcVersion+"-"+loader+".json")
-	if data, err := os.ReadFile(loaderlessPath); err == nil {
-		var lock PackLock
-		if err := json.Unmarshal(data, &lock); err == nil {
-			return &lock, nil
-		}
-	}
-
 	// Try loading with empty loader to find single candidate
 	if loader == "" {
-		depsDir := filepath.Join(s.Root, DependenciesDir)
-		entries, err := os.ReadDir(depsDir)
-		if err == nil {
-			for _, e := range entries {
-				if strings.HasPrefix(e.Name(), mcVersion+"-") {
-					fpath := filepath.Join(depsDir, e.Name())
-					if data, err := os.ReadFile(fpath); err == nil {
-						lock, err := unmarshalPackLock(data)
-						if err == nil && lock.Loader != "" {
-							return lock, nil
-						}
-					}
-				}
-			}
+		if lock := s.findLockCandidate(mcVersion); lock != nil {
+			return lock, nil
 		}
 	}
 
-	return nil, fmt.Errorf("lock file not found for %s %s", mcVersion, loader)
+	return nil, fmt.Errorf("%w%s %s", errLockFileNotFoundFor, mcVersion, loader)
+}
+
+func (s *FileStore) findLockCandidate(mcVersion string) *PackLock {
+	depsDir := filepath.Join(s.Root, DependenciesDir)
+	entries, err := os.ReadDir(depsDir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), mcVersion+"-") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(depsDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		lock, err := unmarshalPackLock(data)
+		if err == nil && lock.Loader != "" {
+			return lock
+		}
+	}
+	return nil
 }
 
 // SaveReleaseIndex writes a release index file. path is relative to Root.
 func (s *FileStore) SaveReleaseIndex(mcVersion string, ri ReleaseIndex) error {
 	ri.Normalize()
 	path := filepath.Join(s.Root, ReleaseIndexPath(mcVersion))
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(ri, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // LoadReleaseIndex reads a release index file.
@@ -260,7 +261,7 @@ func unmarshalPackLock(data []byte) (*PackLock, error) {
 		}
 	}
 
-	return nil, fmt.Errorf("failed to unmarshal lock data")
+	return nil, errFailedToUnmarshalLockData
 }
 
 // ReadPackSpec reads and parses packspec.json from a directory.
@@ -282,5 +283,5 @@ func WritePackSpec(dir string, spec *PackSpec) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "packspec.json"), data, 0644)
+	return os.WriteFile(filepath.Join(dir, "packspec.json"), data, 0o600)
 }

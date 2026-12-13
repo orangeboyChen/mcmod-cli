@@ -101,14 +101,14 @@ func treeEntry(key string, mod domain.LockedMod, children map[string][]string, l
 // examples: "curseforge:328085", "github:owner/repo", "local", "git:owner/repo".
 func treeSourceIdent(src domain.LockedSource) string {
 	switch src.Type {
-	case "curseforge":
+	case domain.SourceCurseForge:
 		return fmt.Sprintf("curseforge:%d", src.ModID)
-	case "github-release":
+	case domain.SourceGitHubRelease:
 		return "github:" + src.Repo
-	case "git":
+	case domain.SourceGit:
 		return "git:" + src.Repo
-	case "local":
-		return "local"
+	case domain.SourceLocal:
+		return domain.SourceLocal
 	}
 	return src.Type
 }

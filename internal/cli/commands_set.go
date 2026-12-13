@@ -24,8 +24,8 @@ Examples:
   mcmod set cf-key <key> --project # compatibility alias
   mcmod set cf-key <key> --global  # compatibility alias`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) < 2 || args[0] != "cf-key" {
-				return fmt.Errorf("usage: mcmod set cf-key <key>\nhint: provide the CurseForge API key")
+			if len(args) < 2 || args[0] != cfKeyArgument {
+				return errUsageMcmodSetCfKeyKey
 			}
 			key := args[1]
 			_ = project
@@ -33,7 +33,9 @@ Examples:
 			if err := service.ConfigureCFKey(key); err != nil {
 				return fmt.Errorf("set cf-key: %w", err)
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "set cf-key")
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "set cf-key"); err != nil {
+				return fmt.Errorf("write key status: %w", err)
+			}
 			return nil
 		},
 	}

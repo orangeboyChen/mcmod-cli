@@ -8,6 +8,7 @@ import (
 )
 
 func TestNewApp(t *testing.T) {
+	t.Parallel()
 	app := NewApp()
 	if app == nil {
 		t.Fatal("NewApp returned nil")

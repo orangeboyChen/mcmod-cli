@@ -6,6 +6,7 @@ package metadata
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +14,8 @@ import (
 
 // emptyEntrySize is the uncompressed size of a zero-length zip entry.
 const emptyEntrySize = 0
+
+var errMetadataNotFound = errors.New("unable to read mod metadata")
 
 // readZipEntry returns the full uncompressed contents of a zip entry.
 //
@@ -23,16 +26,20 @@ const emptyEntrySize = 0
 // sit at the end of the file, are silently dropped, and a truncated
 // fabric.mod.json is not even valid JSON, so the jar looks like it has no
 // metadata at all. Use io.ReadFull so the whole entry is always read.
-func readZipEntry(f *zip.File) ([]byte, error) {
+func readZipEntry(f *zip.File) (data []byte, retErr error) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
-	defer rc.Close()
+	defer func() {
+		if err := rc.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close zip entry %s: %w", f.Name, err))
+		}
+	}()
 	if f.UncompressedSize64 == emptyEntrySize {
 		return nil, nil
 	}
-	data := make([]byte, f.UncompressedSize64)
+	data = make([]byte, f.UncompressedSize64)
 	if _, err := io.ReadFull(rc, data); err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)
 	}
@@ -51,7 +58,7 @@ func ReadJarMetadata(jarPath string) (*ModInfo, error) {
 		return info, nil
 	}
 
-	return nil, fmt.Errorf("unable to read mod metadata from %s", jarPath)
+	return nil, fmt.Errorf("%w from %s", errMetadataNotFound, jarPath)
 }
 
 // DepInfoFromIdentity extracts dependency info from an identity source string.

@@ -12,14 +12,28 @@ import (
 )
 
 const (
-	absentSourceID = 0
-	loaderNeoForge = "neoforge"
-	loaderFabric   = "fabric"
+	absentSourceID     = 0
+	loaderNeoForge     = "neoforge"
+	loaderFabric       = "fabric"
+	releaseTypePackage = "package"
 )
 
 var (
-	supportedLoaders   = map[string]bool{loaderNeoForge: true, loaderFabric: true}
-	errLockModsMissing = errors.New("lock: mods must be an object")
+	errFailedToUnmarshalLockData              = errors.New("failed to unmarshal lock data")
+	errLockLoaderIsRequired                   = errors.New("lock: loader is required")
+	errLockMinecraftVersionIsRequired         = errors.New("lock: minecraftVersion is required")
+	errReleaseIndexMinecraftVersionIsRequired = errors.New("release index: minecraftVersion is required")
+	errReleaseIndexPackNameIsRequired         = errors.New("release index: packName is required")
+	errReleaseIndexTypeIsRequired             = errors.New("release index: type is required")
+	supportedLoaders                          = map[string]bool{loaderNeoForge: true, loaderFabric: true}
+	errLockModsMissing                        = errors.New("lock: mods must be an object")
+	errLockFileNotFoundFor                    = errors.New("lock file not found for ")
+	errLockMod                                = errors.New("lock: mod ")
+	errLockUnsupportedLoader                  = errors.New("lock: unsupported loader ")
+	errReleaseIndexDuplicateVersion           = errors.New("release index: duplicate version ")
+	errReleaseIndexReleaseTypeIsRequired      = errors.New("release index: release type is required for version ")
+	errUnsupportedLoader                      = errors.New("unsupported loader ")
+	errValidationErrors                       = errors.New("validation errors:\n  - ")
 )
 
 // ValidateSpec validates a PackSpec and returns errors if invalid.
@@ -46,9 +60,16 @@ func ValidateSpec(spec PackSpec) error {
 		}
 	}
 
-	// Check mods from unified map
-	for key, mod := range spec.Mods {
-		// Validate mod key is normalized
+	errs = append(errs, validateSpecMods(spec.Mods)...)
+	if len(errs) > 0 {
+		return fmt.Errorf("%w%s", errValidationErrors, strings.Join(errs, "\n  - "))
+	}
+	return nil
+}
+
+func validateSpecMods(mods map[string]ModSpec) []string {
+	var errs []string
+	for key, mod := range mods {
 		normalizedKey := NormalizeModKey(key)
 		if key != normalizedKey {
 			errs = append(errs, fmt.Sprintf("packspec.json: mod key %q is not normalized (expected %q)", key, normalizedKey))
@@ -61,11 +82,9 @@ func ValidateSpec(spec PackSpec) error {
 		if mod.Scope != "" && !isValidScope(mod.Scope) {
 			errs = append(errs, fmt.Sprintf("packspec.json: mod %q has invalid scope %q", key, mod.Scope))
 		}
-		if mod.Loader != nil {
-			for _, l := range mod.Loader {
-				if !supportedLoaders[l] {
-					errs = append(errs, fmt.Sprintf("packspec.json: mod %q has unsupported loader %q", key, l))
-				}
+		for _, loader := range mod.Loader {
+			if !supportedLoaders[loader] {
+				errs = append(errs, fmt.Sprintf("packspec.json: mod %q has unsupported loader %q", key, loader))
 			}
 		}
 		if err := validateSourceMod(mod); err != "" {
@@ -73,10 +92,7 @@ func ValidateSpec(spec PackSpec) error {
 		}
 	}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("validation errors:\n  - %s", strings.Join(errs, "\n  - "))
-	}
-	return nil
+	return errs
 }
 
 func isValidScope(s string) bool {
@@ -86,71 +102,91 @@ func isValidScope(s string) bool {
 func validateSourceMod(mod ModSpec) string {
 	switch mod.Source.Type {
 	case SourceCurseForge:
-		if mod.Source.Query == "" {
-			return "curseforge source requires query"
-		}
-		if mod.Source.Slug != "" {
-			// Per spec 4.1.0 packspec.json only accepts the `query` field
-			// for CurseForge sources. The legacy `slug` field is a lock
-			// artifact and must not be written back into the spec.
-			return "curseforge source must not contain slug (use query only)"
-		}
-		if mod.Source.ModID != 0 || mod.Source.FileID != 0 {
-			return "curseforge source must not contain modId/fileId (use query only)"
-		}
-		if mod.Source.FileName != "" {
-			return "curseforge source must not contain fileName (use query only)"
-		}
-		return ""
+		return validateCurseForgeSource(mod.Source)
 	case SourceGitHubRelease:
-		if mod.Source.Repo == "" {
-			return "github-release source requires repo"
-		}
-		if mod.Source.Tag == "" {
-			return "github-release source requires tag"
-		}
-		if mod.Source.AssetPattern == "" && len(mod.Source.AssetPatternByLoader) == 0 {
-			return "github-release source requires assetPattern"
-		}
-		if mod.Source.FileName != "" {
-			return "github-release source must not contain fileName"
-		}
-		return ""
+		return validateGitHubReleaseSource(mod.Source)
 	case SourceGit:
-		if mod.Source.Repo == "" {
-			return "git source requires repo"
-		}
-		if mod.Source.Query != "" {
-			return "git source must not contain query"
-		}
-		return ""
+		return validateGitSource(mod.Source)
 	case SourceLocal:
-		if mod.Source.Path == "" {
-			return "local source requires path"
-		}
-		if mod.Source.URL != "" {
-			return "local source must not contain URL"
-		}
-		return ""
+		return validateLocalSource(mod.Source)
 	case SourceURL:
-		parsed, err := url.Parse(mod.Source.URL)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-			return "url source requires an absolute HTTP or HTTPS URL"
-		}
-		if mod.Source.ModID != absentSourceID || mod.Source.FileID != absentSourceID || mod.Source.FileName != "" || mod.Source.URLPattern != "" {
-			return "url source must not contain resolved IDs, fileName, or urlPattern"
-		}
-		return ""
+		return validateURLSource(mod.Source)
 	default:
 		return fmt.Sprintf("unknown source type %q", mod.Source.Type)
 	}
 }
 
+func validateGitSource(source ModSource) string {
+	if source.Repo == "" {
+		return "git source requires repo"
+	}
+	if source.Query != "" {
+		return "git source must not contain query"
+	}
+	return ""
+}
+
+func validateLocalSource(source ModSource) string {
+	if source.Path == "" {
+		return "local source requires path"
+	}
+	if source.URL != "" {
+		return "local source must not contain URL"
+	}
+	return ""
+}
+
+func validateURLSource(source ModSource) string {
+	parsed, err := url.Parse(source.URL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return "url source requires an absolute HTTP or HTTPS URL"
+	}
+	if source.ModID != absentSourceID || source.FileID != absentSourceID || source.FileName != "" || source.URLPattern != "" {
+		return "url source must not contain resolved IDs, fileName, or urlPattern"
+	}
+	return ""
+}
+
+func validateCurseForgeSource(source ModSource) string {
+	if source.Query == "" {
+		return "curseforge source requires query"
+	}
+	if source.Slug != "" {
+		// Per spec 4.1.0 packspec.json only accepts the `query` field
+		// for CurseForge sources. The legacy `slug` field is a lock
+		// artifact and must not be written back into the spec.
+		return "curseforge source must not contain slug (use query only)"
+	}
+	if source.ModID != 0 || source.FileID != 0 {
+		return "curseforge source must not contain modId/fileId (use query only)"
+	}
+	if source.FileName != "" {
+		return "curseforge source must not contain fileName (use query only)"
+	}
+	return ""
+}
+
+func validateGitHubReleaseSource(source ModSource) string {
+	if source.Repo == "" {
+		return "github-release source requires repo"
+	}
+	if source.Tag == "" {
+		return "github-release source requires tag"
+	}
+	if source.AssetPattern == "" && len(source.AssetPatternByLoader) == 0 {
+		return "github-release source requires assetPattern"
+	}
+	if source.FileName != "" {
+		return "github-release source must not contain fileName"
+	}
+	return ""
+}
+
 // ValidateLoaderName checks if a loader name is supported.
 func ValidateLoaderName(name string) error {
 	if !supportedLoaders[name] {
-		supported := []string{"neoforge", "fabric"}
-		return fmt.Errorf("unsupported loader %q (supported: %s)", name, strings.Join(supported, ", "))
+		supported := []string{loaderNeoForge, loaderFabric}
+		return fmt.Errorf("%w%q (supported: %s)", errUnsupportedLoader, name, strings.Join(supported, ", "))
 	}
 	return nil
 }
@@ -158,43 +194,60 @@ func ValidateLoaderName(name string) error {
 // ValidateLock validates a PackLock file.
 func ValidateLock(lock PackLock) error {
 	if lock.Loader == "" {
-		return fmt.Errorf("lock: loader is required")
+		return errLockLoaderIsRequired
 	}
 	if !supportedLoaders[lock.Loader] {
-		return fmt.Errorf("lock: unsupported loader %q (supported: neoforge, fabric)", lock.Loader)
+		return fmt.Errorf("%w%q (supported: neoforge, fabric)", errLockUnsupportedLoader, lock.Loader)
 	}
 	if lock.MinecraftVersion == "" {
-		return fmt.Errorf("lock: minecraftVersion is required")
+		return errLockMinecraftVersionIsRequired
 	}
 	if lock.Mods == nil {
 		return errLockModsMissing
 	}
 	for key, mod := range lock.Mods {
-		if mod.Source.Type == "" {
-			return fmt.Errorf("lock: mod %q has empty source type", key)
+		if err := validateLockedMod(key, mod); err != nil {
+			return err
 		}
-		switch mod.Source.Type {
-		case SourceCurseForge:
-			if mod.Source.ModID == 0 || mod.Source.FileName == "" {
-				return fmt.Errorf("lock: mod %q curseforge source requires modId and fileName", key)
-			}
-		case SourceGitHubRelease:
-			if mod.Source.Repo == "" || mod.Source.Tag == "" || (mod.Source.AssetName == "" && mod.Source.LockAssetName == "") {
-				return fmt.Errorf("lock: mod %q github-release source requires repo, tag, and fileName", key)
-			}
-		case SourceGit:
-			if mod.Source.Repo == "" {
-				return fmt.Errorf("lock: mod %q git source requires repo", key)
-			}
-		case SourceLocal:
-			if mod.Source.Path == "" {
-				return fmt.Errorf("lock: mod %q local source requires path", key)
-			}
-		case SourceURL:
-			if mod.Source.URL == "" {
-				return fmt.Errorf("lock: mod %q URL source requires URL", key)
-			}
+	}
+	return nil
+}
+
+func validateLockedMod(key string, mod LockedMod) error {
+	if mod.Source.Type == "" {
+		return fmt.Errorf("%w%q has empty source type", errLockMod, key)
+	}
+	switch mod.Source.Type {
+	case SourceCurseForge:
+		return validateCurseForgeLockedMod(key, mod.Source)
+	case SourceGitHubRelease:
+		return validateGitHubLockedMod(key, mod.Source)
+	case SourceGit:
+		if mod.Source.Repo == "" {
+			return fmt.Errorf("%w%q git source requires repo", errLockMod, key)
 		}
+	case SourceLocal:
+		if mod.Source.Path == "" {
+			return fmt.Errorf("%w%q local source requires path", errLockMod, key)
+		}
+	case SourceURL:
+		if mod.Source.URL == "" {
+			return fmt.Errorf("%w%q URL source requires URL", errLockMod, key)
+		}
+	}
+	return nil
+}
+
+func validateCurseForgeLockedMod(key string, source LockedSource) error {
+	if source.ModID == 0 || source.FileName == "" {
+		return fmt.Errorf("%w%q curseforge source requires modId and fileName", errLockMod, key)
+	}
+	return nil
+}
+
+func validateGitHubLockedMod(key string, source LockedSource) error {
+	if source.Repo == "" || source.Tag == "" || (source.AssetName == "" && source.LockAssetName == "") {
+		return fmt.Errorf("%w%q github-release source requires repo, tag, and fileName", errLockMod, key)
 	}
 	return nil
 }
@@ -202,22 +255,22 @@ func ValidateLock(lock PackLock) error {
 // ValidateReleaseIndex validates a ReleaseIndex.
 func ValidateReleaseIndex(ri ReleaseIndex) error {
 	if ri.Type == "" {
-		return fmt.Errorf("release index: type is required")
+		return errReleaseIndexTypeIsRequired
 	}
 	if ri.PackName == "" {
-		return fmt.Errorf("release index: packName is required")
+		return errReleaseIndexPackNameIsRequired
 	}
 	if ri.MinecraftVersion == "" {
-		return fmt.Errorf("release index: minecraftVersion is required")
+		return errReleaseIndexMinecraftVersionIsRequired
 	}
 	seenVersions := make(map[string]bool)
 	for _, r := range ri.Releases {
 		if seenVersions[r.Version] {
-			return fmt.Errorf("release index: duplicate version %q", r.Version)
+			return fmt.Errorf("%w%q", errReleaseIndexDuplicateVersion, r.Version)
 		}
 		seenVersions[r.Version] = true
 		if r.Type == "" {
-			return fmt.Errorf("release index: release type is required for version %q", r.Version)
+			return fmt.Errorf("%w%q", errReleaseIndexReleaseTypeIsRequired, r.Version)
 		}
 	}
 	return nil

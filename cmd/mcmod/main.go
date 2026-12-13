@@ -1,5 +1,5 @@
 // File: cmd/mcmod/main.go
-// Created: 2026-06-20
+// Created: 2026-12-09
 // Description: Main entry point for the mcmod CLI tool.
 
 package main
@@ -13,6 +13,6 @@ func main() {
 }
 
 // NewApp is exported for testing.
-func NewApp() interface{} {
+func NewApp() any {
 	return cli.NewApp()
 }

@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/cache"
 
@@ -38,66 +39,73 @@ func SpecFingerprint(src domain.ModSource) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func canonicalJSON(v interface{}) ([]byte, error) {
+func canonicalJSON(v any) ([]byte, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
-	var m map[string]interface{}
+	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
 	return canonicalJSONValue(m)
 }
 
-func canonicalJSONValue(v interface{}) ([]byte, error) {
+func canonicalJSONValue(v any) ([]byte, error) {
 	switch t := v.(type) {
-	case map[string]interface{}:
-		var keys []string
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var buf []byte
-		buf = append(buf, '{')
-		for i, k := range keys {
-			if i > 0 {
-				buf = append(buf, ',')
-			}
-			kb, _ := json.Marshal(k)
-			buf = append(buf, kb...)
-			buf = append(buf, ':')
-			vb, err := canonicalJSONValue(t[k])
-			if err != nil {
-				return nil, err
-			}
-			buf = append(buf, vb...)
-		}
-		buf = append(buf, '}')
-		return buf, nil
-	case []interface{}:
-		var buf []byte
-		buf = append(buf, '[')
-		for i, x := range t {
-			if i > 0 {
-				buf = append(buf, ',')
-			}
-			vb, err := canonicalJSONValue(x)
-			if err != nil {
-				return nil, err
-			}
-			buf = append(buf, vb...)
-		}
-		buf = append(buf, ']')
-		return buf, nil
+	case map[string]any:
+		return canonicalJSONObject(t)
+	case []any:
+		return canonicalJSONArray(t)
 	default:
 		return json.Marshal(t)
 	}
 }
 
+func canonicalJSONObject(value map[string]any) ([]byte, error) {
+	keys := make([]string, 0, len(value))
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	buf := []byte{'{'}
+	for i, key := range keys {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		encodedKey, err := json.Marshal(key)
+		if err != nil {
+			return nil, fmt.Errorf("marshal JSON key: %w", err)
+		}
+		buf = append(buf, encodedKey...)
+		buf = append(buf, ':')
+		encodedValue, err := canonicalJSONValue(value[key])
+		if err != nil {
+			return nil, err
+		}
+		buf = append(buf, encodedValue...)
+	}
+	return append(buf, '}'), nil
+}
+
+func canonicalJSONArray(value []any) ([]byte, error) {
+	buf := []byte{'['}
+	for i, item := range value {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		encoded, err := canonicalJSONValue(item)
+		if err != nil {
+			return nil, err
+		}
+		buf = append(buf, encoded...)
+	}
+	return append(buf, ']'), nil
+}
+
 // parseVersionFromFileName extracts a semver-like version (e.g. "1.3.0") from
 // a CurseForge file name. It is best-effort: when the file name does not
-// contain a recognisable version, "" is returned and the spec's urlPattern
+// contain a recognizable version, "" is returned and the spec's urlPattern
 // will simply leave {modVersion} unsubstituted.
 func parseVersionFromFileName(name string) string {
 	if name == "" {
@@ -112,7 +120,7 @@ func parseVersionFromFileName(name string) string {
 	// version sits earlier. For names like "1.21.1-1.3.0" the regex
 	// matches the whole token, so we split on the last "-" when the
 	// right-hand side still looks like a version.
-	re := regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?(?:[+\.][0-9A-Za-z.-]+)*)\b`)
+	re := regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?(?:[+.][0-9A-Za-z.-]+)*)\b`)
 	matches := re.FindAllString(base, -1)
 	if len(matches) == 0 {
 		return ""
@@ -132,16 +140,43 @@ func parseVersionFromFileName(name string) string {
 // .mcmod/cache/resolved/<mc>-<loader>.json. It is best-effort: a stale entry
 // (file removed upstream) is fine because BuildLock re-validates the file
 // via findCurseForgeFile before trusting it.
-type resolvedCache map[string]resolvedEntry
+type (
+	resolvedCache map[string]resolvedEntry
 
-type resolvedEntry struct {
-	Type      string `json:"type"`
-	ModID     int    `json:"modId,omitempty"`
-	FileID    int    `json:"fileId,omitempty"`
-	FileName  string `json:"fileName,omitempty"`
-	Repo      string `json:"repo,omitempty"`
-	Tag       string `json:"tag,omitempty"`
-	AssetName string `json:"assetName,omitempty"`
+	resolvedEntry struct {
+		Type      string `json:"type"`
+		ModID     int    `json:"modId,omitempty"`
+		FileID    int    `json:"fileId,omitempty"`
+		FileName  string `json:"fileName,omitempty"`
+		Repo      string `json:"repo,omitempty"`
+		Tag       string `json:"tag,omitempty"`
+		AssetName string `json:"assetName,omitempty"`
+	}
+
+	lockPending struct {
+		key    string
+		modDef domain.ModSpec
+	}
+
+	lockResult struct {
+		key    string
+		modDef domain.ModSpec
+		source domain.LockedSource
+		err    error
+	}
+
+	lockFailure struct {
+		key, errMsg string
+	}
+)
+
+func loadTypedResolvedEntry(entries *sync.Map, key string) (resolvedEntry, bool) {
+	value, ok := entries.Load(key)
+	if !ok {
+		return resolvedEntry{}, false
+	}
+	entry, ok := value.(resolvedEntry)
+	return entry, ok
 }
 
 func resolvedCachePath(mcVersion, loader string) string {
@@ -166,14 +201,14 @@ func saveResolvedCache(mcVersion, loader string, c resolvedCache) error {
 		return err
 	}
 	path := resolvedCachePath(mcVersion, loader)
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	return os.WriteFile(path, data, 0o600)
 }
 
 // ListMods returns a formatted listing of mods grouped by scope.
@@ -183,14 +218,14 @@ func ListMods(spec *domain.PackSpec) (string, error) {
 		"loader:",
 	}
 	for _, ln := range spec.LoaderName {
-		blocks = append(blocks, fmt.Sprintf("  - %s", ln))
+		blocks = append(blocks, "  - "+ln)
 	}
 	blocks = append(blocks, "")
 
 	scopes := []struct{ name, order string }{
-		{"Server", "server"},
-		{"Client", "client"},
-		{"Shared", "shared"},
+		{"Server", domain.ScopeServer},
+		{"Client", domain.ScopeClient},
+		{sharedScopeLabel, domain.ScopeShared},
 	}
 
 	for _, s := range scopes {
@@ -199,7 +234,7 @@ func ListMods(spec *domain.PackSpec) (string, error) {
 		for key, mod := range spec.Mods {
 			actualScope := mod.Scope
 			if actualScope == "" {
-				actualScope = "shared"
+				actualScope = domain.ScopeShared
 			}
 			if actualScope != s.order {
 				continue
@@ -232,7 +267,7 @@ func ListMods(spec *domain.PackSpec) (string, error) {
 // the whole batch finishes in roughly one mod's worth of wall time even when
 // some endpoints are slow or rate-limited.
 //
-// Behaviour:
+// Behavior:
 //   - Mods that already exist in `existing` (when non-nil) are carried over
 //     verbatim; the resolver is not called for them again. This is the
 //     incremental lock path: re-run mcmod lock and only the failed / new
@@ -264,227 +299,240 @@ func BuildLockWithExisting(spec *domain.PackSpec, mcVersion, loader string, exis
 	if err != nil {
 		return nil, 0, err
 	}
-	effectiveSpec := *spec
-	effectiveSpec.Mods = expandedMods
-	loaderVer := ""
-	for _, ln := range effectiveSpec.LoaderName {
-		name, ver := domain.ParseLoaderName(ln)
-		if name == loader {
-			loaderVer = ver
-			break
-		}
-	}
-	lf := &domain.PackLock{
+	lock := &domain.PackLock{
 		MinecraftVersion: mcVersion,
 		Loader:           loader,
-		LoaderVersion:    loaderVer,
+		LoaderVersion:    lockLoaderVersion(spec, loader),
 		Mods:             make(map[string]domain.LockedMod),
 	}
-
-	// Load the resolved-id cache (.mcmod/cache/resolved/<mc>-<loader>.json) so we
-	// can skip the expensive CurseForge search step on subsequent runs. The
-	// cache is keyed by spec mod key; a hit lets the worker construct the
-	// LockedSource directly from the cached modId/fileId/fileName.
-	cache := sync.Map{}
 	loadedCache := loadResolvedCache(mcVersion, loader)
-	for k, v := range loadedCache {
-		cache.Store(k, v)
+	var resolvedEntries sync.Map
+	for key, entry := range loadedCache {
+		resolvedEntries.Store(key, entry)
 	}
-	cacheDirty := false
+	queue, kept := prepareLockQueue(expandedMods, existing, lock)
+	removed := reportRemovedLockMods(existing, expandedMods)
+	var cacheDirty atomic.Bool
+	results := startLockResolution(queue, &resolvedEntries, &cacheDirty, mcVersion, loader)
+	failures := collectLockResults(lock, results)
+	fmt.Fprintf(os.Stderr, "lock summary: added=%d kept=%d removed=%d failed=%d (total in spec=%d)\n",
+		len(queue), kept, removed, len(failures), len(expandedMods))
+	if cacheDirty.Load() {
+		persistResolvedEntries(&resolvedEntries, loadedCache, mcVersion, loader)
+	}
+	reportLockFailures(failures)
+	return lock, len(failures), nil
+}
 
-	type pending struct {
-		key    string
-		modDef domain.ModSpec
+func lockLoaderVersion(spec *domain.PackSpec, loader string) string {
+	for _, loaderName := range spec.LoaderName {
+		name, version := domain.ParseLoaderName(loaderName)
+		if name == loader {
+			return version
+		}
 	}
-	kept := 0
-	added := 0
-	queue := make([]pending, 0, len(effectiveSpec.Mods))
-	for k, m := range effectiveSpec.Mods {
+	return ""
+}
+
+func prepareLockQueue(mods map[string]domain.ModSpec, existing, lock *domain.PackLock) (queue []lockPending, kept int) {
+	queue = make([]lockPending, 0, len(mods))
+	for key, mod := range mods {
 		if existing != nil {
-			if prev, ok := existing.Mods[k]; ok {
-				// Detect spec changes via a stable fingerprint. If the spec
-				// source has changed since the previous lock, drop the cached
-				// entry and let the resolver run again.
-				wantHash := SpecFingerprint(m.Source)
-				if prev.Hash != "" && prev.Hash != wantHash {
-					fmt.Fprintf(os.Stderr, "lock: spec changed for mod %s (hash %s -> %s); will re-resolve\n", k, prev.Hash, wantHash)
-				} else {
-					lf.Mods[k] = prev
+			if previous, ok := existing.Mods[key]; ok {
+				wantedHash := SpecFingerprint(mod.Source)
+				if previous.Hash == "" || previous.Hash == wantedHash {
+					lock.Mods[key] = previous
 					kept++
-					fmt.Fprintf(os.Stderr, "lock: keeping existing mod %s\n", k)
+					fmt.Fprintf(os.Stderr, "lock: keeping existing mod %s\n", key)
 					continue
 				}
+				fmt.Fprintf(os.Stderr, "lock: spec changed for mod %s (hash %s -> %s); will re-resolve\n", key, previous.Hash, wantedHash)
 			}
 		}
-		queue = append(queue, pending{key: k, modDef: m})
-		added++
+		queue = append(queue, lockPending{key: key, modDef: mod})
 	}
+	return queue, kept
+}
 
-	// Detect mods that were in the previous lock but are no longer in the
-	// spec. The diff is reported in lf.Removed and the next build will simply
-	// not see these mods. The previous lock entries are dropped from lf.Mods
-	// (they were never copied in since spec no longer lists them).
-	removed := []string{}
-	if existing != nil {
-		for k := range existing.Mods {
-			if _, stillInSpec := effectiveSpec.Mods[k]; !stillInSpec {
-				removed = append(removed, k)
-			}
-		}
-		sort.Strings(removed)
-		for _, k := range removed {
-			fmt.Fprintf(os.Stderr, "lock: mod %s removed (no longer in spec)\n", k)
+func reportRemovedLockMods(existing *domain.PackLock, mods map[string]domain.ModSpec) int {
+	if existing == nil {
+		return 0
+	}
+	removed := make([]string, 0)
+	for key := range existing.Mods {
+		if _, stillInSpec := mods[key]; !stillInSpec {
+			removed = append(removed, key)
 		}
 	}
-
-	type result struct {
-		key    string
-		modDef domain.ModSpec
-		source domain.LockedSource
-		err    error
+	sort.Strings(removed)
+	for _, key := range removed {
+		fmt.Fprintf(os.Stderr, "lock: mod %s removed (no longer in spec)\n", key)
 	}
+	return len(removed)
+}
+
+func startLockResolution(queue []lockPending, entries *sync.Map, dirty *atomic.Bool, mcVersion, loader string) <-chan lockResult {
 	const workers = 4
-	jobs := make(chan pending)
-	out := make(chan result)
-
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
+	jobs := make(chan lockPending)
+	results := make(chan lockResult)
+	var workersDone sync.WaitGroup
+	for range workers {
+		workersDone.Add(1)
 		go func() {
-			defer wg.Done()
-			for p := range jobs {
-				// Cache fast-path: if we already have a resolved modId/fileId
-				// for this key, validate it exists with a single file-detail
-				// call and skip the search step entirely. A 404 from CF means
-				// the file was withdrawn/replaced upstream; in that case we
-				// fall back to the full search so the operator gets a fresh
-				// fileId.
-				if entryIface, ok := cache.Load(p.key); ok && entryIface.(resolvedEntry).Type == p.modDef.Source.Type {
-					entry := entryIface.(resolvedEntry)
-					switch entry.Type {
-					case "curseforge":
-						if entry.ModID != 0 && entry.FileID != 0 {
-							ls, err := resolver.ResolveCurseForgeByID(entry.ModID, entry.FileID, p.key)
-							if err == nil {
-								if p.modDef.Source.URLPattern != "" {
-									ver := parseVersionFromFileName(ls.FileName)
-									rendered := p.modDef.Source.RenderURL(ls.ModID, ls.FileID, ls.FileName, ver, mcVersion)
-									if rendered != "" {
-										ls.URL = rendered
-									}
-								}
-								fmt.Fprintf(os.Stderr, "resolving mod %s (cache hit, file verified curseforge/%d/%d/%s)\n", p.key, ls.ModID, ls.FileID, ls.FileName)
-								out <- result{key: p.key, modDef: p.modDef, source: *ls}
-								continue
-							}
-							fmt.Fprintf(os.Stderr, "resolving mod %s (cache stale: %v; will re-search)\n", p.key, err)
-						}
-					case "github-release":
-						if entry.Repo != "" && entry.Tag != "" && entry.AssetName != "" {
-							fmt.Fprintf(os.Stderr, "resolving mod %s (cache hit github-release/%s/%s)\n", p.key, entry.Repo, entry.AssetName)
-							out <- result{key: p.key, modDef: p.modDef, source: domain.LockedSource{Type: "github-release", Repo: entry.Repo, Tag: entry.Tag, AssetName: entry.AssetName}}
-							continue
-						}
-					}
-				}
-				fmt.Fprintf(os.Stderr, "resolving mod %s (type=%s) for %s/%s\n", p.key, p.modDef.Source.Type, mcVersion, loader)
-				ls, err := resolver.ResolveSource(p.modDef.Source, mcVersion, loader, p.key)
-				if err != nil {
-					out <- result{key: p.key, modDef: p.modDef, err: err}
-					continue
-				}
-				var source domain.LockedSource
-				switch v := ls.(type) {
-				case domain.LockedSource:
-					source = v
-				case *domain.LockedSource:
-					if v != nil {
-						source = *v
-					}
-				}
-				// Persist the resolved ids to the cache so the next run can skip
-				// the search step.
-				if source.Type == domain.SourceCurseForge || source.Type == domain.SourceGitHubRelease {
-					cache.Store(p.key, resolvedEntry{
-						Type:      source.Type,
-						ModID:     source.ModID,
-						FileID:    source.FileID,
-						FileName:  source.FileName,
-						Repo:      source.Repo,
-						Tag:       source.Tag,
-						AssetName: source.AssetName,
-					})
-					cacheDirty = true
-				}
-				out <- result{key: p.key, modDef: p.modDef, source: source}
+			defer workersDone.Done()
+			for pending := range jobs {
+				results <- resolveLockPending(pending, entries, dirty, mcVersion, loader)
 			}
 		}()
 	}
-
 	go func() {
-		for _, p := range queue {
-			jobs <- p
+		for _, pending := range queue {
+			jobs <- pending
 		}
 		close(jobs)
-		wg.Wait()
-		close(out)
+		workersDone.Wait()
+		close(results)
 	}()
+	return results
+}
 
-	type lockFailure struct{ key, errMsg string }
+func resolveLockPending(pending lockPending, entries *sync.Map, dirty *atomic.Bool, mcVersion, loader string) lockResult {
+	if cached, ok := resolveCachedLockPending(pending, entries, mcVersion); ok {
+		return cached
+	}
+	fmt.Fprintf(os.Stderr, "resolving mod %s (type=%s) for %s/%s\n", pending.key, pending.modDef.Source.Type, mcVersion, loader)
+	resolved, err := resolver.ResolveSource(pending.modDef.Source, mcVersion, loader, pending.key)
+	if err != nil {
+		return lockResult{key: pending.key, modDef: pending.modDef, err: err}
+	}
+	source := lockedSourceValue(resolved)
+	if source.Type == domain.SourceCurseForge || source.Type == domain.SourceGitHubRelease {
+		entries.Store(pending.key, resolvedEntry{
+			Type: source.Type, ModID: source.ModID, FileID: source.FileID,
+			FileName: source.FileName, Repo: source.Repo, Tag: source.Tag,
+			AssetName: source.AssetName,
+		})
+		dirty.Store(true)
+	}
+	return lockResult{key: pending.key, modDef: pending.modDef, source: source}
+}
+
+func lockedSourceValue(value any) domain.LockedSource {
+	switch source := value.(type) {
+	case domain.LockedSource:
+		return source
+	case *domain.LockedSource:
+		if source != nil {
+			return *source
+		}
+	}
+	return domain.LockedSource{}
+}
+
+func resolveCachedLockPending(pending lockPending, entries *sync.Map, mcVersion string) (lockResult, bool) {
+	entry, ok := loadTypedResolvedEntry(entries, pending.key)
+	if !ok || entry.Type != pending.modDef.Source.Type {
+		return lockResult{}, false
+	}
+	switch entry.Type {
+	case domain.SourceCurseForge:
+		return resolveCachedCurseForge(pending, entry, mcVersion)
+	case domain.SourceGitHubRelease:
+		return resolveCachedGitHubRelease(pending, entry)
+	}
+	return lockResult{}, false
+}
+
+func resolveCachedCurseForge(pending lockPending, entry resolvedEntry, mcVersion string) (lockResult, bool) {
+	if entry.ModID == 0 || entry.FileID == 0 {
+		return lockResult{}, false
+	}
+	source, err := resolver.ResolveCurseForgeByID(entry.ModID, entry.FileID, pending.key)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolving mod %s (cache stale: %v; will re-search)\n", pending.key, err)
+		return lockResult{}, false
+	}
+	if pending.modDef.Source.URLPattern != "" {
+		version := parseVersionFromFileName(source.FileName)
+		rendered := pending.modDef.Source.RenderURL(source.ModID, source.FileID, source.FileName, version, mcVersion)
+		if rendered != "" {
+			source.URL = rendered
+		}
+	}
+	fmt.Fprintf(os.Stderr, "resolving mod %s (cache hit, file verified curseforge/%d/%d/%s)\n", pending.key, source.ModID, source.FileID, source.FileName)
+	return lockResult{key: pending.key, modDef: pending.modDef, source: *source}, true
+}
+
+func resolveCachedGitHubRelease(pending lockPending, entry resolvedEntry) (lockResult, bool) {
+	if entry.Repo == "" || entry.Tag == "" || entry.AssetName == "" {
+		return lockResult{}, false
+	}
+	fmt.Fprintf(os.Stderr, "resolving mod %s (cache hit github-release/%s/%s)\n", pending.key, entry.Repo, entry.AssetName)
+	source := domain.LockedSource{
+		Type: domain.SourceGitHubRelease, Repo: entry.Repo, Tag: entry.Tag,
+		AssetName: entry.AssetName,
+	}
+	return lockResult{key: pending.key, modDef: pending.modDef, source: source}, true
+}
+
+func collectLockResults(lock *domain.PackLock, results <-chan lockResult) []lockFailure {
 	failures := make([]lockFailure, 0)
-	for r := range out {
-		if r.err != nil {
-			fmt.Fprintf(os.Stderr, "lock: mod %s failed: %v\n", r.key, r.err)
-			failures = append(failures, lockFailure{key: r.key, errMsg: r.err.Error()})
+	for result := range results {
+		if result.err != nil {
+			fmt.Fprintf(os.Stderr, "lock: mod %s failed: %v\n", result.key, result.err)
+			failures = append(failures, lockFailure{key: result.key, errMsg: result.err.Error()})
 			continue
 		}
-		scope := r.modDef.Scope
+		scope := result.modDef.Scope
 		if scope == "" {
-			scope = "shared"
+			scope = domain.ScopeShared
 		}
-		lf.Mods[r.key] = domain.LockedMod{
-			Name:  r.modDef.Name,
-			Scope: scope,
+		lock.Mods[result.key] = domain.LockedMod{
+			Name: result.modDef.Name, Scope: scope,
 			Identity: &domain.Identity{
-				Source:     fmt.Sprintf("%s:%s", r.source.Type, r.source.FileName),
+				Source:     fmt.Sprintf("%s:%s", result.source.Type, result.source.FileName),
 				Confidence: "source-only",
 			},
-			Source: r.source,
-			Hash:   SpecFingerprint(r.modDef.Source),
+			Source: result.source,
+			Hash:   SpecFingerprint(result.modDef.Source),
 		}
-		if r.source.Type == domain.SourceCurseForge {
-			fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%d/%d/%s\n", r.key, r.source.Type, r.source.ModID, r.source.FileID, r.source.FileName)
-		} else {
-			fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%s\n", r.key, r.source.Type, r.source.FileName)
-		}
+		reportLockedMod(result)
 	}
+	return failures
+}
 
-	// Final summary: counts for each category plus per-failure detail so the
-	// operator can see exactly what happened without inspecting the lock file.
-	fmt.Fprintf(os.Stderr, "lock summary: added=%d kept=%d removed=%d failed=%d (total in spec=%d)\n",
-		added, kept, len(removed), len(failures), len(effectiveSpec.Mods))
-	if cacheDirty {
-		// Drain sync.Map into a plain map for saveResolvedCache which is
-		// not concurrency-aware. The single-writer rule applies only to
-		// background workers; at this point all workers are joined and
-		// it is safe to read.
-		cacheMap := make(map[string]resolvedEntry, len(loadedCache))
-		cache.Range(func(k, v interface{}) bool {
-			cacheMap[k.(string)] = v.(resolvedEntry)
-			return true
-		})
-		if err := saveResolvedCache(mcVersion, loader, cacheMap); err != nil {
-			fmt.Fprintf(os.Stderr, "lock: warning: failed to persist resolved cache: %v\n", err)
-		} else {
-			fmt.Fprintf(os.Stderr, "lock: persisted %d resolved mod id(s) to %s\n", len(cacheMap), resolvedCachePath(mcVersion, loader))
-		}
+func reportLockedMod(result lockResult) {
+	if result.source.Type == domain.SourceCurseForge {
+		fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%d/%d/%s\n", result.key, result.source.Type, result.source.ModID, result.source.FileID, result.source.FileName)
+		return
 	}
-	if len(failures) > 0 {
-		fmt.Fprintf(os.Stderr, "lock: the following mods failed to resolve and need attention:\n")
-		for _, f := range failures {
-			fmt.Fprintf(os.Stderr, "  - %s: %s\n", f.key, f.errMsg)
+	fmt.Fprintf(os.Stderr, "locked mod %s -> %s/%s\n", result.key, result.source.Type, result.source.FileName)
+}
+
+func persistResolvedEntries(entries *sync.Map, loaded resolvedCache, mcVersion, loader string) {
+	cacheMap := make(map[string]resolvedEntry, len(loaded))
+	entries.Range(func(keyValue, entryValue any) bool {
+		key, keyOK := keyValue.(string)
+		entry, entryOK := entryValue.(resolvedEntry)
+		if keyOK && entryOK {
+			cacheMap[key] = entry
 		}
-		fmt.Fprintf(os.Stderr, "lock: failed mods are NOT in the lock file; fix the underlying problem and re-run `mcmod lock`\n")
+		return true
+	})
+	if err := saveResolvedCache(mcVersion, loader, cacheMap); err != nil {
+		fmt.Fprintf(os.Stderr, "lock: warning: failed to persist resolved cache: %v\n", err)
+	} else {
+		fmt.Fprintf(os.Stderr, "lock: persisted %d resolved mod id(s) to %s\n", len(cacheMap), resolvedCachePath(mcVersion, loader))
 	}
-	return lf, len(failures), nil
+}
+
+func reportLockFailures(failures []lockFailure) {
+	if len(failures) == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "lock: the following mods failed to resolve and need attention:\n")
+	for _, failure := range failures {
+		fmt.Fprintf(os.Stderr, "  - %s: %s\n", failure.key, failure.errMsg)
+	}
+	fmt.Fprintf(os.Stderr, "lock: failed mods are NOT in the lock file; fix the underlying problem and re-run `mcmod lock`\n")
 }
