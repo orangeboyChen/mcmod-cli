@@ -1,4 +1,4 @@
-<!-- File: docs/008-build-pipeline.md; Created: 2026-09-04; Description: Build pipeline. -->
+<!-- File: docs/008-build-pipeline.md; Created: 2026-12-18; Description: Build pipeline. -->
 # Build Pipeline
 
 The pipeline reads the root spec, loads the selected lock, resolves cached
@@ -30,12 +30,48 @@ and incompatible dependencies do not cause missing-dependency errors.
 
 ## CLI Release Automation
 
-`mcm version`, `mcm -v`, and `mcm --version` share the hard-coded
-`domain.Version` value. Stable and beta workflows build native Linux
-amd64/arm64, Windows amd64, and macOS amd64/arm64 archives in parallel.
-Stable bumps create a `release`-labeled version PR; beta publishes a
-`vX.Y.Z-canary.N` prerelease directly. Both accept an optional `base_version`
-(`x.y.z`), which is used directly when supplied.
+`mcmod version`, `mcm version`, and their version flags share the
+`domain.Version` value. The single **Release** workflow accepts an explicit
+`version: vX.Y.Z` or `bump: major|minor|patch`; the explicit version wins.
+Otherwise, a bump starts from the greater of `domain.Version` and the latest
+stable tag. Major resets minor and patch, and minor resets patch. The selected
+base version must exceed both baselines.
+
+With `canary: false` (default), a manual run on `main` changes
+`domain.Version` in a draft PR with the `release` label and dispatches CI for
+its branch. Merging that PR creates its `vX.Y.Z` tag and publishes the stable
+Release. With `canary: true`, the same manual workflow increments the highest
+`vX.Y.Z-canary.N` tag for the selected base version, tags an isolated canary
+commit, and publishes a prerelease directly. For example:
+
+```bash
+gh workflow run release.yml --repo orangeboyChen/mcmod-cli --ref main -f canary=false -f bump=minor
+gh workflow run release.yml --repo orangeboyChen/mcmod-cli --ref main -f canary=true -f version=v1.2.3
+```
+
+Lint, format, coverage, and build checks precede a six-entry matrix: native
+Linux amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. The macOS
+entries use `macos-latest` and set `GOARCH` for each target; Windows arm64 is
+cross-compiled on a Windows runner. No QEMU is used. Every archive contains
+`mcmod` and `mcm`; asset names omit the version
+and remain stable across releases. The publish job uses GitHub OIDC to create
+a keyless build provenance attestation for all archives and
+`mcmod_checksums.txt`. The Release attaches the bundle as
+`mcmod_attestation.json`. No private-key Secret is needed. After a release
+exists, verify it with:
+
+```bash
+gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_*'
+gh attestation verify mcmod_linux_amd64.tar.gz \
+  --repo orangeboyChen/mcmod-cli \
+  --signer-workflow orangeboyChen/mcmod-cli/.github/workflows/release.yml \
+  --bundle mcmod_attestation.json
+sha256sum -c mcmod_checksums.txt
+```
+
+The attestation authenticates the repository's workflow identity, not the
+maintainer's personal GPG identity. The fixed asset names allow the same
+verification commands for every release.
 
 For a direct URL source, `mcmod build --build-type all --target client` downloads
 the locked URL into `.mcmod/cache/url/` when needed and packages the jar under

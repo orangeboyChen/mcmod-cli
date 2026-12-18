@@ -676,15 +676,26 @@ and the Go build cache, but must not cache project `.mcmod/`,
 The CLI release assets must use these names:
 
 ```text
-mcmod_cli_<version>_linux_amd64.tar.gz
-mcmod_cli_<version>_linux_arm64.tar.gz
-mcmod_cli_<version>_windows_amd64.zip
-mcmod_cli_<version>_darwin_arm64.tar.gz
-mcmod_cli_<version>_checksums.txt
+mcmod_linux_amd64.tar.gz
+mcmod_linux_arm64.tar.gz
+mcmod_windows_amd64.zip
+mcmod_windows_arm64.zip
+mcmod_darwin_amd64.tar.gz
+mcmod_darwin_arm64.tar.gz
+mcmod_checksums.txt
+mcmod_attestation.json
 ```
 
-Release builds must be triggered by `v*` tags and must only publish
-after lint, tests, coverage, and build checks pass.
+Asset names stay the same across releases so latest-release download links are
+stable. The single `.github/workflows/release.yml` has a manual `canary`
+checkbox. Stable runs create a `release`-labeled version PR; after a reviewed
+PR is merged, the workflow creates a `vX.Y.Z` tag and publishes the binaries.
+Canary runs increment `-canary.N` for the selected base version and publish
+directly. The matrix builds Linux, macOS, and Windows amd64/arm64 without QEMU.
+Release builds
+must only publish after lint, tests, coverage, and build checks pass. The
+publish job uses GitHub OIDC artifact attestations for the archives and checksum
+file and attaches `mcmod_attestation.json`. No signing secret is needed.
 
 ## Documentation
 
