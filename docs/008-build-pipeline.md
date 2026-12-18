@@ -60,8 +60,10 @@ cross-compiled on a Windows runner. No QEMU is used. Every archive contains
 and remain stable across releases. The publish job uses GitHub OIDC to create
 a keyless build provenance attestation for all archives and
 `mcmod_checksums.txt`. The Release attaches the bundle as
-`mcmod_attestation.json`. No private-key Secret is needed. After a release
-exists, verify it with:
+`mcmod_attestation.json`. No private-key Secret is needed.
+
+GitHub generates the Release body through `gh release create --generate-notes`.
+After a release exists, verify its assets with:
 
 ```bash
 gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_*'

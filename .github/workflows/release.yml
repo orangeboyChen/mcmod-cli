@@ -296,7 +296,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.tag }}
-          fetch-depth: 0
       - name: Download release archives
         uses: actions/download-artifact@v4
         with:
@@ -322,25 +321,6 @@ jobs:
         env:
           BUNDLE_PATH: ${{ steps.attestation.outputs.bundle-path }}
         run: cp "$BUNDLE_PATH" dist/mcmod_attestation.json
-      - name: Create release notes
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          set -euo pipefail
-          previous_tag="$(git tag --merged "$TAG" --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$TAG" | head -n 1 || true)"
-          {
-            echo '## Changes'
-            if [ -n "$previous_tag" ]; then
-              git log --format='- %s — %an' "$previous_tag..$TAG"
-            else
-              git log --format='- %s — %an' "$TAG"
-            fi
-            echo
-            echo 'Artifacts are signed by GitHub Actions OIDC build provenance.'
-            echo
-            echo '## Assets'
-            find dist -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- `/' | sed 's/$/`/'
-          } > release-notes.md
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -352,4 +332,4 @@ jobs:
           if [ "$PRERELEASE" = true ]; then
             prerelease_args+=(--prerelease)
           fi
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md "${prerelease_args[@]}"
+          gh release create "$TAG" dist/* --title "$TAG" --generate-notes "${prerelease_args[@]}"
