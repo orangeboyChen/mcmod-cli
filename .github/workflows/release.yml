@@ -3,6 +3,10 @@
 # Description: Prepares stable PRs or canary tags and publishes CLI releases.
 
 name: Release
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      (inputs.canary && 'Publish Canary directly' || 'Create stable release PR') ||
+      format('Publish release from {0}', github.ref_name) }}
 
 on:
   workflow_dispatch:
@@ -12,13 +16,13 @@ on:
         required: false
         type: string
       bump:
-        description: Stable version component to bump when version is empty.
+        description: Version component to bump when version is empty.
         required: true
         default: patch
         type: choice
         options: [major, minor, patch]
       canary:
-        description: Publish the next canary for the selected base version.
+        description: Check to publish Canary directly; leave unchecked to create a stable PR.
         required: true
         default: false
         type: boolean
@@ -157,6 +161,7 @@ jobs:
             git commit -m "chore(release): prepare $version"
             git tag -a "$tag" -m "Canary release $tag"
             git push origin "$tag"
+            printf 'Canary mode: building `%s` directly; no PR was created.\n' "$tag" >> "$GITHUB_STEP_SUMMARY"
             {
               echo "tag=$tag"
               echo 'prerelease=true'
@@ -172,7 +177,8 @@ jobs:
             git commit -m "chore(release): bump version to $base"
             git push --set-upstream origin "$branch"
             gh label create release --color 0E8A16 --description 'Version and release automation' --force
-            gh pr create --draft --base main --head "$branch" --title "chore(release): bump version to $base" --body "Merge to publish v$base." --label release
+            pr_url="$(gh pr create --draft --base main --head "$branch" --title "chore(release): bump version to $base" --body "Merge to publish v$base." --label release)"
+            printf 'Stable mode: created version PR %s. Merge it to build and publish `v%s`.\n' "$pr_url" "$base" >> "$GITHUB_STEP_SUMMARY"
             gh workflow run ci.yml --ref "$branch"
             echo 'publish=false' >> "$GITHUB_OUTPUT"
           fi

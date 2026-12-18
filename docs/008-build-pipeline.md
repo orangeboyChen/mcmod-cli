@@ -37,7 +37,10 @@ Otherwise, a bump starts from the greater of `domain.Version` and the latest
 stable tag. Major resets minor and patch, and minor resets patch. The selected
 base version must exceed both baselines.
 
-With `canary: false` (default), a manual run on `main` changes
+The manual form leaves the Canary checkbox unchecked by default. Its run name
+shows `Create stable release PR` when unchecked and `Publish Canary directly`
+when checked; the run summary links the created PR or states the Canary tag.
+With `canary: false`, a manual run on `main` changes
 `domain.Version` in a draft PR with the `release` label and dispatches CI for
 its branch. Merging that PR creates its `vX.Y.Z` tag and publishes the stable
 Release. With `canary: true`, the same manual workflow increments the highest
