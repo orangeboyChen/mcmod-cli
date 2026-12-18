@@ -34,8 +34,12 @@ and incompatible dependencies do not cause missing-dependency errors.
 `domain.Version` value. The single **Release** workflow accepts an explicit
 `version: vX.Y.Z` or `bump: major|minor|patch`; the explicit version wins.
 Otherwise, a bump starts from the greater of `domain.Version` and the latest
-stable tag. Major resets minor and patch, and minor resets patch. The selected
-base version must exceed both baselines.
+stable tag. Major resets minor and patch, and minor resets patch. Stable
+versions must exceed both the current CLI version and the latest stable tag.
+A Canary base version may equal the current CLI version if it has not been
+published as a stable tag; it must still exceed the latest stable tag. For
+example, with `domain.Version = "0.1.0"` and no stable tag, selecting
+`version: v0.1.0` and `canary: true` produces `v0.1.0-canary.1`.
 
 The manual form leaves the Canary checkbox unchecked by default. Its run name
 shows `Create stable release PR` when unchecked and `Publish Canary directly`
