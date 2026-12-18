@@ -16,3 +16,19 @@ validation silently.
 
 The mod id is therefore read from the `[[mods]]` table only. Dependencies
 never contribute an id to the provided set, only to the required set.
+Table headers and values may have trailing TOML comments, such as
+`[[mods]] #mandatory` or `modId="jei" #mandatory`. These comments are ignored.
+Dependency entries with `type="optional"`, `type="incompatible"`, or
+`mandatory=false` do not count as required dependencies.
+
+NeoForge Jar-in-Jar mods under `META-INF/jarjar/` or `META-INF/jars/` provide
+their own mod IDs. Build validation reads the nested JAR metadata before
+reporting a required dependency as missing. For example, Create bundles
+Flywheel and Ponder, so they do not need separate top-level packspec entries.
+
+```sh
+mcmod build 1.21.1 neoforge --build-type all
+```
+
+The command still reports a missing required dependency when neither a
+top-level mod nor a bundled mod provides its ID.

@@ -25,6 +25,8 @@ conflicting classes, owning mods/JARs, and every missing dependency. CurseForge
 builds reject client mods that lack a CurseForge modId/fileId, then resolve
 and validate all client JARs before writing. The manifest-only output
 cannot bypass these checks. A failed validation leaves no new artifact.
+NeoForge Jar-in-Jar mods provide dependency IDs during this check. Optional
+and incompatible dependencies do not cause missing-dependency errors.
 
 ## CLI Release Automation
 

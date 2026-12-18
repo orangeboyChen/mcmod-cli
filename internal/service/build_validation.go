@@ -25,9 +25,10 @@ const (
 
 type (
 	modJarScan struct {
-		key      string
-		path     string
-		metadata *metadata.ModInfo
+		key        string
+		path       string
+		metadata   *metadata.ModInfo
+		bundledIDs []string
 	}
 
 	// validateModFiles checks all selected mod jars before an artifact is written.
@@ -112,7 +113,11 @@ func scanModJars(modFiles map[string]string) (owners map[string][]modJarScan, sc
 		if metadataErr != nil || info == nil || info.ModID == "" {
 			info = nil
 		}
-		scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info})
+		bundledIDs, bundledErr := metadata.ReadBundledNeoForgeModIDs(jarPath)
+		if bundledErr != nil {
+			unreadable = append(unreadable, fmt.Sprintf("  - %s (%s): %v", key, filepath.Base(jarPath), bundledErr))
+		}
+		scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info, bundledIDs: bundledIDs})
 	}
 
 	return owners, scans, unreadable
@@ -144,7 +149,11 @@ func detectMissingRequiredDeps(bc *buildContext, modFiles map[string]string) err
 	for key, jarPath := range modFiles {
 		info, err := metadata.ReadJarMetadata(jarPath)
 		if err == nil && info != nil && info.ModID != "" {
-			scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info})
+			bundledIDs, bundledErr := metadata.ReadBundledNeoForgeModIDs(jarPath)
+			if bundledErr != nil {
+				return fmt.Errorf("read bundled mods for %s: %w", key, bundledErr)
+			}
+			scans = append(scans, modJarScan{key: key, path: jarPath, metadata: info, bundledIDs: bundledIDs})
 		}
 	}
 	missing := collectMissingRequiredDeps(bc, scans)
@@ -163,6 +172,9 @@ func collectMissingRequiredDeps(bc *buildContext, scans []modJarScan) []string {
 	for _, scan := range scans {
 		if scan.metadata != nil {
 			provided[strings.ToLower(scan.metadata.ModID)] = true
+		}
+		for _, id := range scan.bundledIDs {
+			provided[strings.ToLower(id)] = true
 		}
 	}
 	whitelist := builtInModDeps[loaderFamily(bc.Loader)]
