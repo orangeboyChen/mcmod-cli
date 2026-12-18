@@ -133,15 +133,26 @@ jobs:
               *) echo "unsupported version component: $BUMP" >&2; exit 1 ;;
             esac
           fi
-          for floor in "$current" "${latest_tag#v}"; do
-            if [ -n "$floor" ]; then
-              highest="$(printf '%s\n%s\n' "$base" "$floor" | sort -V | tail -n 1)"
-              [[ "$highest" == "$base" && "$base" != "$floor" ]] || {
-                echo "version $base must exceed $floor" >&2
-                exit 1
-              }
-            fi
-          done
+          highest="$(printf '%s\n%s\n' "$base" "$current" | sort -V | tail -n 1)"
+          if [ "$CANARY" = true ]; then
+            [[ "$highest" == "$base" ]] || {
+              echo "Canary base version $base must be at least current version $current" >&2
+              exit 1
+            }
+          else
+            [[ "$highest" == "$base" && "$base" != "$current" ]] || {
+              echo "stable version $base must exceed current version $current" >&2
+              exit 1
+            }
+          fi
+          if [ -n "$latest_tag" ]; then
+            latest_stable="${latest_tag#v}"
+            highest="$(printf '%s\n%s\n' "$base" "$latest_stable" | sort -V | tail -n 1)"
+            [[ "$highest" == "$base" && "$base" != "$latest_stable" ]] || {
+              echo "version $base must exceed latest stable tag $latest_tag" >&2
+              exit 1
+            }
+          fi
 
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
