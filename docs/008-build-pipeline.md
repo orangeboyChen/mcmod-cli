@@ -1,4 +1,4 @@
-<!-- File: docs/008-build-pipeline.md; Created: 2026-09-04; Description: Build pipeline. -->
+<!-- File: docs/008-build-pipeline.md; Created: 2026-12-18; Description: Build pipeline. -->
 # Build Pipeline
 
 The pipeline reads the root spec, loads the selected lock, resolves cached
@@ -30,12 +30,40 @@ and incompatible dependencies do not cause missing-dependency errors.
 
 ## CLI Release Automation
 
-`mcm version`, `mcm -v`, and `mcm --version` share the hard-coded
-`domain.Version` value. Stable and beta workflows build native Linux
-amd64/arm64, Windows amd64, and macOS amd64/arm64 archives in parallel.
-Stable bumps create a `release`-labeled version PR; beta publishes a
-`vX.Y.Z-canary.N` prerelease directly. Both accept an optional `base_version`
-(`x.y.z`), which is used directly when supplied.
+`mcmod version`, `mcm version`, and their version flags share the
+`domain.Version` value. Run **Prepare Stable Release** on `main` manually with
+`version: vX.Y.Z` or `bump: major|minor|patch`. The explicit version takes
+priority. A bump starts from the greater of `domain.Version` and the latest
+stable tag; major resets minor and patch, and minor resets patch. The selected
+version must exceed both baselines. The workflow changes `domain.Version` in
+a draft PR with the `release` label and dispatches CI for its branch.
+
+Merging that PR creates its `vX.Y.Z` tag and invokes the release build. Lint,
+format, coverage, and build checks precede a six-entry matrix: native Linux
+amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. macOS amd64 and
+Windows arm64 are cross-compiled on their platform's runners without QEMU.
+Every archive contains
+`mcmod` and `mcm`; asset names omit the version and remain stable across
+releases. The publish job uses GitHub OIDC to create a keyless build provenance
+attestation for all archives and `mcmod_cli_checksums.txt`. The Release also
+attaches the bundle as `mcmod_cli_attestation.json`. No private-key Secret is
+needed. For example, after a release exists:
+
+```bash
+gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_cli_*'
+gh attestation verify mcmod_cli_linux_amd64.tar.gz \
+  --repo orangeboyChen/mcmod-cli \
+  --signer-workflow orangeboyChen/mcmod-cli/.github/workflows/build-release.yml \
+  --bundle mcmod_cli_attestation.json
+sha256sum -c mcmod_cli_checksums.txt
+```
+
+The attestation authenticates the repository's workflow identity, not the
+maintainer's personal GPG identity. The fixed asset names allow the same
+verification commands for every release.
+
+The separate beta workflow still supports its optional `base_version` and
+publishes a `vX.Y.Z-canary.N` prerelease through the same build matrix.
 
 For a direct URL source, `mcmod build --build-type all --target client` downloads
 the locked URL into `.mcmod/cache/url/` when needed and packages the jar under

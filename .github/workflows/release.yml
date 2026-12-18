@@ -1,6 +1,6 @@
 # File: .github/workflows/release.yml
-# Created: 2026-09-04
-# Description: Publishes tagged mcm stable and canary releases.
+# Created: 2026-12-18
+# Description: Publishes manually pushed stable CLI version tags.
 
 name: Release
 
@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   publish:

@@ -1,8 +1,8 @@
 # File: .github/workflows/bump-release.yml
-# Created: 2026-09-04
-# Description: Creates a labeled pull request to increment the stable mcm version.
+# Created: 2026-12-18
+# Description: Opens a labeled pull request for a selected stable CLI version.
 
-name: Bump Stable Release Version
+name: Prepare Stable Release
 
 on:
   workflow_dispatch:
@@ -10,19 +10,20 @@ on:
       part:
         description: SemVer component to increment.
         required: true
-        default: minor
+        default: patch
         type: choice
         options:
           - major
           - minor
           - patch
-      base_version:
-        description: Optional x.y.z version to use as the increment base.
+      version:
+        description: Optional explicit vX.Y.Z version; overrides the bump choice.
         required: false
         default: ''
         type: string
 
 permissions:
+  actions: write
   contents: write
   issues: write
   pull-requests: write
@@ -31,6 +32,8 @@ jobs:
   bump:
     runs-on: ubuntu-latest
     steps:
+      - name: Require main branch
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -38,18 +41,20 @@ jobs:
       - name: Calculate next stable version
         id: version
         env:
-          GH_TOKEN: ${{ github.token }}
           PART: ${{ inputs.part }}
-          BASE_VERSION: ${{ inputs.base_version }}
+          MANUAL_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [ -n "$BASE_VERSION" ]; then
-            [[ "$BASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "base_version must be x.y.z" >&2; exit 1; }
-            next="$BASE_VERSION"
+          current="$(sed -nE 's/^[[:space:]]*Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' internal/domain/common.go)"
+          test -n "$current"
+          latest_tag="$(git tag --list 'v*' | sed -nE '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/p' | sort -V | tail -n 1)"
+          version_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [ -n "$MANUAL_VERSION" ]; then
+            [[ "$MANUAL_VERSION" =~ $version_re ]] || { echo "version must be vX.Y.Z" >&2; exit 1; }
+            next="${MANUAL_VERSION#v}"
           else
-            latest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
-            latest="${latest:-0.0.0}"
-            IFS=. read -r major minor patch <<< "$latest"
+            base="$(printf '%s\n%s\n' "$current" "${latest_tag#v}" | sed '/^$/d' | sort -V | tail -n 1)"
+            IFS=. read -r major minor patch <<< "$base"
             case "$PART" in
               major) next="$((major + 1)).0.0" ;;
               minor) next="$major.$((minor + 1)).0" ;;
@@ -57,14 +62,24 @@ jobs:
               *) echo "unsupported version component: $PART" >&2; exit 1 ;;
             esac
           fi
+          for floor in "$current" "${latest_tag#v}"; do
+            if [ -n "$floor" ]; then
+              highest="$(printf '%s\n%s\n' "$next" "$floor" | sort -V | tail -n 1)"
+              [[ "$highest" == "$next" && "$next" != "$floor" ]] || {
+                echo "version $next must exceed $floor" >&2
+                exit 1
+              }
+            fi
+          done
           echo "value=$next" >> "$GITHUB_OUTPUT"
       - name: Update version source
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          sed -i.bak -E "s/(const Version = )\"[0-9]+\.[0-9]+\.[0-9]+\"/\1\"$VERSION\"/" internal/domain/common.go
+          sed -i.bak -E "s/(Version = )\"[0-9]+\.[0-9]+\.[0-9]+\"/\1\"$VERSION\"/" internal/domain/common.go
           rm internal/domain/common.go.bak
+          grep -F "Version = \"$VERSION\"" internal/domain/common.go
           git diff --check
       - name: Create version pull request
         env:
@@ -80,4 +95,5 @@ jobs:
           git commit -m "chore(release): bump version to $VERSION"
           git push --set-upstream origin "$branch"
           gh label create release --color 0E8A16 --description "Version and release automation" --force
-          gh pr create --base main --head "$branch" --title "chore(release): bump version to $VERSION" --body "Automated stable release version bump to \`$VERSION\`." --label release
+          gh pr create --draft --base main --head "$branch" --title "chore(release): bump version to $VERSION" --body "Automated stable release version bump to $VERSION. Merge to publish v$VERSION." --label release
+          gh workflow run ci.yml --ref "$branch"

@@ -1,6 +1,6 @@
 <!--
 File: README.zh-CN.md
-Created: 2026-06-20
+Created: 2026-12-18
 Description: mcmod CLI 工具中文文档。
 -->
 
@@ -124,11 +124,19 @@ mcmod build 1.21.1 neoforge
 
 ## 发布
 
-可以手动运行 `Bump Stable Release Version` workflow，选择 `major`、
-`minor`（默认）或 `patch`；也可以填写可选的 `base_version`（`x.y.z`）作为递增基准。
-workflow 会创建带 `release` label 的版本 PR。
-PR 合入后，`Tag Stable Release` 会创建 `vX.Y.Z` tag，随后并行使用原生
-Linux amd64/arm64、Windows amd64、macOS amd64/arm64 runner 构建并发布 GitHub Release。
+可以手动运行 `Prepare Stable Release` workflow，填写 `vX.Y.Z`，或选择
+`major`、`minor`、`patch`（默认）。手动版本号优先；否则以代码中的版本和最新稳定
+tag 中较高者递增。`major` 将次版本号和补丁号归零，`minor` 将补丁号归零。
+workflow 会创建带 `release` label 的草稿版本 PR，并触发 CI。
+PR 合入后，`Tag Stable Release` 会创建 `vX.Y.Z` tag，通过 Linux、Windows、
+macOS 的并行矩阵构建并发布 GitHub Release。Linux 使用原生 runner；macOS
+amd64 在 macOS runner 上交叉编译，Windows arm64 在 Windows runner 上交叉编译，
+不使用 QEMU。
+每个 Release 的附件名保持一致，例如 `mcmod_cli_linux_amd64.tar.gz` 和
+`mcmod_cli_checksums.txt`，方便使用 latest 下载链接。
+GitHub Actions 使用 OIDC 身份为构建产物和校验清单生成签名证明，无需配置私钥
+Secret。每个 Release 都附上 `mcmod_cli_attestation.json`，可验证仓库和发布
+workflow 身份。该签名代表 GitHub 工作流，不代表个人 GPG 身份。
 
 `Publish Beta Release` workflow 也支持可选的 `base_version`，会直接创建 `vX.Y.Z-canary.N` tag，并使用相同的平台矩阵发布 prerelease。
 

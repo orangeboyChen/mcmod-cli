@@ -676,15 +676,23 @@ and the Go build cache, but must not cache project `.mcmod/`,
 The CLI release assets must use these names:
 
 ```text
-mcmod_cli_<version>_linux_amd64.tar.gz
-mcmod_cli_<version>_linux_arm64.tar.gz
-mcmod_cli_<version>_windows_amd64.zip
-mcmod_cli_<version>_darwin_arm64.tar.gz
-mcmod_cli_<version>_checksums.txt
+mcmod_cli_linux_amd64.tar.gz
+mcmod_cli_linux_arm64.tar.gz
+mcmod_cli_windows_amd64.zip
+mcmod_cli_windows_arm64.zip
+mcmod_cli_darwin_amd64.tar.gz
+mcmod_cli_darwin_arm64.tar.gz
+mcmod_cli_checksums.txt
+mcmod_cli_attestation.json
 ```
 
-Release builds must be triggered by `v*` tags and must only publish
-after lint, tests, coverage, and build checks pass.
+Asset names stay the same across releases so latest-release download links are
+stable. Version PRs have the `release` label; after a reviewed PR is merged,
+the workflow creates a `vX.Y.Z` tag and publishes native Linux binaries plus
+macOS and Windows amd64/arm64 binaries without QEMU. Release builds
+must only publish after lint, tests, coverage, and build checks pass. The
+publish job uses GitHub OIDC artifact attestations for the archives and checksum
+file and attaches `mcmod_cli_attestation.json`. No signing secret is needed.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 # File: .github/workflows/tag-release.yml
-# Created: 2026-09-04
-# Description: Tags merged stable release pull requests and publishes their GitHub Releases.
+# Created: 2026-12-18
+# Description: Tags reviewed stable version PRs and publishes their CLI binaries.
 
 name: Tag Stable Release
 
@@ -11,25 +11,32 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   tag:
-    if: github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'release')
+    if: github.event.pull_request.merged && contains(github.event.pull_request.labels.*.name, 'release') && startsWith(github.event.pull_request.head.ref, 'release/v')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
       - name: Create stable version tag
         id: version
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^const Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' internal/domain/common.go)"
+          version="$(sed -nE 's/^[[:space:]]*Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' internal/domain/common.go)"
           test -n "$version"
           tag="v$version"
+          test "$PR_HEAD" = "release/$tag"
+          test "$PR_TITLE" = "chore(release): bump version to $version"
           if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
             echo "tag $tag already exists" >&2
             exit 1

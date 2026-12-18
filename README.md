@@ -1,6 +1,6 @@
 <!--
 File: README.md
-Created: 2026-09-04
+Created: 2026-12-18
 Description: mcmod CLI project documentation.
 -->
 
@@ -32,11 +32,28 @@ ZIP is written. A later filesystem write failure can still leave the first ZIP.
 The editable input is `packspec.json` at the project root. Resolved locks are
 written to `locks/dependencies/`; build artifacts are written to `releases/`.
 
-`mcm version`, `mcm -v`, and `mcm --version` print the hard-coded CLI version.
-Stable and beta release workflows build native Linux amd64/arm64, Windows
-amd64, and macOS amd64/arm64 archives. Stable bumps create a labeled PR;
-beta publishes a `vX.Y.Z-canary.N` prerelease. Both accept an optional
-`base_version` (`x.y.z`), which is used directly when supplied.
+`mcmod version` and `mcm version` print the CLI version from
+`internal/domain/common.go`. Run **Prepare Stable Release** on `main` manually with
+an explicit `vX.Y.Z` version or a `major`, `minor`, or `patch` bump. An explicit
+version wins; a bump starts from the greater of the current source version and
+latest stable tag. Major resets minor and patch to zero, and minor resets patch
+to zero. The workflow opens a draft PR with the `release` label and dispatches
+CI. Merging that PR creates the `vX.Y.Z` tag, runs lint and tests, builds
+Linux amd64/arm64, Windows amd64/arm64, and macOS amd64/arm64 binaries in
+parallel, and publishes the GitHub Release. Linux uses native runners; macOS
+Intel is cross-compiled on a macOS runner, and Windows arm64 is cross-compiled
+on a Windows runner. No QEMU is used.
+
+Each release uses the same asset names, such as
+`mcmod_cli_linux_amd64.tar.gz` and `mcmod_cli_checksums.txt`, so latest-release
+links remain stable. Archives include both `mcmod` and `mcm` entrypoints.
+GitHub Actions signs build provenance for the archives and checksum file with
+its OIDC identity, without a private-key Secret. Each Release includes
+`mcmod_cli_attestation.json`; verification checks the repository and release
+workflow identity. This proves the artifacts came from this workflow, not a
+personal GPG key.
+The separate beta workflow publishes a `vX.Y.Z-canary.N` prerelease and keeps
+its optional `base_version` input.
 
 ## Direct URL mods
 
