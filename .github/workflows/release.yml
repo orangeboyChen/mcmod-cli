@@ -236,12 +236,12 @@ jobs:
             arch: arm64
             extension: .exe
             archive: zip
-          - runner: macos-15
+          - runner: macos-latest
             platform: darwin
             arch: amd64
             extension: ''
             archive: tar.gz
-          - runner: macos-15
+          - runner: macos-latest
             platform: darwin
             arch: arm64
             extension: ''
@@ -265,16 +265,16 @@ jobs:
       - name: Package Unix binaries
         if: matrix.archive == 'tar.gz'
         shell: bash
-        run: tar -czf "mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}.tar.gz" mcmod mcm
+        run: tar -czf "mcmod_${{ matrix.platform }}_${{ matrix.arch }}.tar.gz" mcmod mcm
       - name: Package Windows binaries
         if: matrix.archive == 'zip'
         shell: pwsh
-        run: Compress-Archive -Path mcmod.exe,mcm.exe -DestinationPath "mcmod_cli_windows_${{ matrix.arch }}.zip"
+        run: Compress-Archive -Path mcmod.exe,mcm.exe -DestinationPath "mcmod_windows_${{ matrix.arch }}.zip"
       - name: Upload release archive
         uses: actions/upload-artifact@v4
         with:
-          name: mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}
-          path: mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}.${{ matrix.archive }}
+          name: mcmod_${{ matrix.platform }}_${{ matrix.arch }}
+          path: mcmod_${{ matrix.platform }}_${{ matrix.arch }}.${{ matrix.archive }}
           if-no-files-found: error
 
   publish:
@@ -300,22 +300,22 @@ jobs:
         run: |
           set -euo pipefail
           for archive in \
-            mcmod_cli_linux_amd64.tar.gz mcmod_cli_linux_arm64.tar.gz \
-            mcmod_cli_windows_amd64.zip mcmod_cli_windows_arm64.zip \
-            mcmod_cli_darwin_amd64.tar.gz mcmod_cli_darwin_arm64.tar.gz; do
+            mcmod_linux_amd64.tar.gz mcmod_linux_arm64.tar.gz \
+            mcmod_windows_amd64.zip mcmod_windows_arm64.zip \
+            mcmod_darwin_amd64.tar.gz mcmod_darwin_arm64.tar.gz; do
             test -f "dist/$archive"
           done
-          (cd dist && sha256sum mcmod_cli_*_*.tar.gz mcmod_cli_*_*.zip > mcmod_cli_checksums.txt)
+          (cd dist && sha256sum mcmod_*_*.tar.gz mcmod_*_*.zip > mcmod_checksums.txt)
       - name: Attest release assets with GitHub OIDC
         id: attestation
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/mcmod_cli_*
+          subject-path: dist/mcmod_*
           create-storage-record: false
       - name: Add attestation bundle to release assets
         env:
           BUNDLE_PATH: ${{ steps.attestation.outputs.bundle-path }}
-        run: cp "$BUNDLE_PATH" dist/mcmod_cli_attestation.json
+        run: cp "$BUNDLE_PATH" dist/mcmod_attestation.json
       - name: Create release notes
         env:
           TAG: ${{ needs.prepare.outputs.tag }}

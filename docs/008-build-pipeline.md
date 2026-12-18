@@ -50,22 +50,23 @@ gh workflow run release.yml --repo orangeboyChen/mcmod-cli --ref main -f canary=
 ```
 
 Lint, format, coverage, and build checks precede a six-entry matrix: native
-Linux amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. macOS amd64
-and Windows arm64 are cross-compiled on their platform's runners without
-QEMU. Every archive contains `mcmod` and `mcm`; asset names omit the version
+Linux amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. The macOS
+entries use `macos-latest` and set `GOARCH` for each target; Windows arm64 is
+cross-compiled on a Windows runner. No QEMU is used. Every archive contains
+`mcmod` and `mcm`; asset names omit the version
 and remain stable across releases. The publish job uses GitHub OIDC to create
 a keyless build provenance attestation for all archives and
-`mcmod_cli_checksums.txt`. The Release attaches the bundle as
-`mcmod_cli_attestation.json`. No private-key Secret is needed. After a release
+`mcmod_checksums.txt`. The Release attaches the bundle as
+`mcmod_attestation.json`. No private-key Secret is needed. After a release
 exists, verify it with:
 
 ```bash
-gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_cli_*'
-gh attestation verify mcmod_cli_linux_amd64.tar.gz \
+gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_*'
+gh attestation verify mcmod_linux_amd64.tar.gz \
   --repo orangeboyChen/mcmod-cli \
   --signer-workflow orangeboyChen/mcmod-cli/.github/workflows/release.yml \
-  --bundle mcmod_cli_attestation.json
-sha256sum -c mcmod_cli_checksums.txt
+  --bundle mcmod_attestation.json
+sha256sum -c mcmod_checksums.txt
 ```
 
 The attestation authenticates the repository's workflow identity, not the

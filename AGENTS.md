@@ -676,14 +676,14 @@ and the Go build cache, but must not cache project `.mcmod/`,
 The CLI release assets must use these names:
 
 ```text
-mcmod_cli_linux_amd64.tar.gz
-mcmod_cli_linux_arm64.tar.gz
-mcmod_cli_windows_amd64.zip
-mcmod_cli_windows_arm64.zip
-mcmod_cli_darwin_amd64.tar.gz
-mcmod_cli_darwin_arm64.tar.gz
-mcmod_cli_checksums.txt
-mcmod_cli_attestation.json
+mcmod_linux_amd64.tar.gz
+mcmod_linux_arm64.tar.gz
+mcmod_windows_amd64.zip
+mcmod_windows_arm64.zip
+mcmod_darwin_amd64.tar.gz
+mcmod_darwin_arm64.tar.gz
+mcmod_checksums.txt
+mcmod_attestation.json
 ```
 
 Asset names stay the same across releases so latest-release download links are
@@ -695,7 +695,7 @@ directly. The matrix builds Linux, macOS, and Windows amd64/arm64 without QEMU.
 Release builds
 must only publish after lint, tests, coverage, and build checks pass. The
 publish job uses GitHub OIDC artifact attestations for the archives and checksum
-file and attaches `mcmod_cli_attestation.json`. No signing secret is needed.
+file and attaches `mcmod_attestation.json`. No signing secret is needed.
 
 ## Documentation
 
