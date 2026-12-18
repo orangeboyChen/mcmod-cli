@@ -36,7 +36,7 @@ type (
 
 const (
 	// Version is the mcmod CLI release version.
-	Version = "0.1.0"
+	Version = "0.1.1-canary.1"
 
 	// SourceCurseForge and its peers name supported mod source types.
 	SourceCurseForge = "curseforge"
