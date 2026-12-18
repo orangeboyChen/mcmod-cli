@@ -777,6 +777,34 @@ var _ = ginkgo.Describe("detectMissingRequiredDeps with real jars", func() {
 		modFiles := map[string]string{"opt": modOptional}
 		gomega.Expect(detectMissingRequiredDeps(bc, modFiles)).To(gomega.Succeed())
 	})
+
+	ginkgo.It("accepts a required mod provided by a bundled NeoForge jar", func() {
+		var nested bytes.Buffer
+		inner := zip.NewWriter(&nested)
+		entry, err := inner.Create("META-INF/neoforge.mods.toml")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = entry.Write([]byte("[[mods]]\nmodId=\"flywheel\"\nversion=\"1.0.2\"\n"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(inner.Close()).To(gomega.Succeed())
+
+		parent := filepath.Join(dir, "bundled.jar")
+		file, err := os.Create(parent)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		outer := zip.NewWriter(file)
+		entry, err = outer.Create("META-INF/neoforge.mods.toml")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = entry.Write([]byte("[[mods]]\nmodId=\"create\"\n[[dependencies.create]]\nmodId=\"flywheel\"\ntype=\"required\"\n"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		entry, err = outer.Create("META-INF/jarjar/flywheel.jar")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = entry.Write(nested.Bytes())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(outer.Close()).To(gomega.Succeed())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+
+		bc := &buildContext{Loader: "neoforge", McVersion: testMCVersion}
+		gomega.Expect(validateModFiles(bc, map[string]string{"create": parent})).To(gomega.Succeed())
+	})
 })
 
 var _ = ginkgo.Describe("detectMissingRequiredDeps with jars", func() {

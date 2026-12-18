@@ -6,6 +6,7 @@ package metadata
 
 import (
 	"archive/zip"
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,7 +41,10 @@ func ReadNeoForgeMetadata(jarPath string) (result *ModInfo, retErr error) {
 			retErr = errors.Join(retErr, fmt.Errorf("close neoforge jar: %w", err))
 		}
 	}()
+	return readNeoForgeMetadataFiles(r.File)
+}
 
+func readNeoForgeMetadataFiles(files []*zip.File) (*ModInfo, error) {
 	var info ModInfo
 	// targetFiles is ordered by preference. Only the first file that is
 	// present is parsed: a jar carrying both (common in Forge -> NeoForge
@@ -48,10 +52,10 @@ func ReadNeoForgeMetadata(jarPath string) (result *ModInfo, retErr error) {
 	// which duplicated every entry in the build validation report.
 	targetFiles := []string{"META-INF/neoforge.mods.toml", "META-INF/mods.toml"}
 	for _, target := range targetFiles {
-		if !hasZipEntry(r.File, target) {
+		if !hasZipEntry(files, target) {
 			continue
 		}
-		for _, f := range r.File {
+		for _, f := range files {
 			if f.Name != target {
 				continue
 			}
@@ -71,26 +75,54 @@ func ReadNeoForgeMetadata(jarPath string) (result *ModInfo, retErr error) {
 	return &info, nil
 }
 
+// ReadBundledNeoForgeModIDs returns mod IDs provided by Jar-in-Jar entries.
+func ReadBundledNeoForgeModIDs(jarPath string) (ids []string, retErr error) {
+	r, err := zip.OpenReader(jarPath)
+	if err != nil {
+		return nil, fmt.Errorf("open bundled mod jar: %w", err)
+	}
+	defer func() {
+		if err := r.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close bundled mod jar: %w", err))
+		}
+	}()
+	for _, entry := range r.File {
+		if !strings.HasSuffix(entry.Name, ".jar") ||
+			(!strings.HasPrefix(entry.Name, "META-INF/jarjar/") && !strings.HasPrefix(entry.Name, "META-INF/jars/")) {
+			continue
+		}
+		data, err := readZipEntry(entry)
+		if err != nil {
+			return nil, fmt.Errorf("read bundled jar %s: %w", entry.Name, err)
+		}
+		nested, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return nil, fmt.Errorf("open bundled jar %s: %w", entry.Name, err)
+		}
+		info, err := readNeoForgeMetadataFiles(nested.File)
+		if err == nil && info.ModID != tomlEmpty {
+			ids = append(ids, info.ModID)
+		}
+	}
+	return ids, nil
+}
+
 // applyNeoForgeTOML folds one neoforge.mods.toml payload into info, reading
 // the mod id, version, and dependency tables.
 func (info *ModInfo) applyNeoForgeTOML(data []byte) {
 	parsed := parseSimpleTOML(data)
-	// The mod id has to be read from the [[mods]] table only. A flattened
-	// key=value scan would let the last `modId=` in the file win, which is a
-	// [[dependencies.*]] entry: the jar would then be indexed under its
-	// dependency's id and would also "provide" that id, hiding the missing
-	// dependency.
-	if _, ok := parsed["modid"].(string); !ok {
-		if modsID, ok := firstTOMLTableValue(data, "modid", "modId"); ok {
-			parsed["modid"] = modsID
-		}
-	}
-	if modID, ok := parsed["modid"].(string); ok {
+	// The mod id and version belong to [[mods]], never to a dependency table.
+	// Older fixtures without a mods table retain the flat-key fallback.
+	if modID, ok := firstTOMLTableValue(data, "modid", "modId"); ok {
+		info.ModID = modID
+	} else if modID, ok := parsed["modid"].(string); ok {
 		info.ModID = modID
 	} else if modID, ok := parsed["modId"].(string); ok {
 		info.ModID = modID
 	}
-	if ver, ok := parsed["version"].(string); ok {
+	if ver, ok := firstTOMLTableValue(data, "version"); ok {
+		info.Version = ver
+	} else if ver, ok := parsed["version"].(string); ok {
 		info.Version = ver
 	}
 	info.Dependencies = append(info.Dependencies, parseNeoForgeDependencies(data)...)
@@ -112,9 +144,13 @@ func parseNeoForgeDependencies(data []byte) []DepInfo {
 	current := -1
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[[dependencies.") {
-			result = append(result, DepInfo{Required: true})
-			current = len(result) - 1
+		if strings.HasPrefix(line, "[") {
+			if strings.HasPrefix(tomlTableName(line), "dependencies.") {
+				result = append(result, DepInfo{Required: true})
+				current = len(result) - 1
+			} else {
+				current = -1
+			}
 			continue
 		}
 		if current < 0 || !strings.Contains(line, "=") {
@@ -122,12 +158,14 @@ func parseNeoForgeDependencies(data []byte) []DepInfo {
 		}
 		parts := strings.SplitN(line, "=", 2)
 		key := strings.TrimSpace(parts[0])
-		value := strings.Trim(strings.TrimSpace(parts[1]), "\"")
+		value := tomlScalarValue(parts[1])
 		switch key {
 		case "modId":
 			result[current].ModID = value
 		case "mandatory":
-			result[current].Required = value != "false"
+			result[current].Required = value == "true"
+		case "type":
+			result[current].Required = value == "required"
 		case "versionRange":
 			result[current].Ref = value
 		}
@@ -169,10 +207,7 @@ func firstTOMLTableValue(data []byte, keys ...string) (string, bool) {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			// Any new header ends the table we were looking for; only an
-			// inline table (`[a] b = 1`) could still carry a value, and
-			// neither mods.toml flavor uses that form.
-			name := strings.Trim(line, "[]")
+			name := tomlTableName(line)
 			inTable = name == modsTable || strings.HasPrefix(name, modsTable+".")
 			continue
 		}
@@ -183,7 +218,7 @@ func firstTOMLTableValue(data []byte, keys ...string) (string, bool) {
 		key := strings.TrimSpace(parts[0])
 		for _, want := range keys {
 			if key == want {
-				return strings.Trim(strings.TrimSpace(parts[1]), `"`), true
+				return tomlScalarValue(parts[1]), true
 			}
 		}
 	}
@@ -198,10 +233,38 @@ func parseSimpleTOML(data []byte) map[string]any {
 		if strings.Contains(line, tomlKeySep) && !strings.HasPrefix(line, "[") && !strings.HasPrefix(line, "#") {
 			parts := strings.SplitN(line, tomlKeySep, tomlKeyValue)
 			key := strings.TrimSpace(parts[0])
-			val := strings.TrimSpace(parts[1])
-			val = strings.Trim(val, `"`)
-			result[key] = val
+			result[key] = tomlScalarValue(parts[1])
 		}
 	}
 	return result
+}
+
+// tomlTableName ignores trailing comments after a TOML table header.
+func tomlTableName(line string) string {
+	if strings.HasPrefix(line, "[[") {
+		if end := strings.Index(line, "]]"); end > 2 {
+			return strings.TrimSpace(line[2:end])
+		}
+		return tomlEmpty
+	}
+	if strings.HasPrefix(line, "[") {
+		if end := strings.IndexByte(line, ']'); end > 1 {
+			return strings.TrimSpace(line[1:end])
+		}
+	}
+	return tomlEmpty
+}
+
+// tomlScalarValue reads a quoted or bare scalar without its inline comment.
+func tomlScalarValue(raw string) string {
+	value := strings.TrimSpace(raw)
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+		if end := strings.IndexByte(value[1:], value[0]); end >= 0 {
+			return value[1 : end+1]
+		}
+	}
+	if end := strings.IndexByte(value, '#'); end >= 0 {
+		value = value[:end]
+	}
+	return strings.TrimSpace(value)
 }
