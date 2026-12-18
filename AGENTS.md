@@ -687,9 +687,12 @@ mcmod_cli_attestation.json
 ```
 
 Asset names stay the same across releases so latest-release download links are
-stable. Version PRs have the `release` label; after a reviewed PR is merged,
-the workflow creates a `vX.Y.Z` tag and publishes native Linux binaries plus
-macOS and Windows amd64/arm64 binaries without QEMU. Release builds
+stable. The single `.github/workflows/release.yml` has a manual `canary`
+checkbox. Stable runs create a `release`-labeled version PR; after a reviewed
+PR is merged, the workflow creates a `vX.Y.Z` tag and publishes the binaries.
+Canary runs increment `-canary.N` for the selected base version and publish
+directly. The matrix builds Linux, macOS, and Windows amd64/arm64 without QEMU.
+Release builds
 must only publish after lint, tests, coverage, and build checks pass. The
 publish job uses GitHub OIDC artifact attestations for the archives and checksum
 file and attaches `mcmod_cli_attestation.json`. No signing secret is needed.

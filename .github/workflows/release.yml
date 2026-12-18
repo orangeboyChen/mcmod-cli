@@ -1,23 +1,349 @@
 # File: .github/workflows/release.yml
 # Created: 2026-12-18
-# Description: Publishes manually pushed stable CLI version tags.
+# Description: Prepares stable PRs or canary tags and publishes CLI releases.
 
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional explicit vX.Y.Z version; overrides bump.
+        required: false
+        type: string
+      bump:
+        description: Stable version component to bump when version is empty.
+        required: true
+        default: patch
+        type: choice
+        options: [major, minor, patch]
+      canary:
+        description: Publish the next canary for the selected base version.
+        required: true
+        default: false
+        type: boolean
+  pull_request:
+    types: [closed]
+    branches: [main]
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
+  prepare:
+    name: Select version and prepare release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged &&
+       contains(github.event.pull_request.labels.*.name, 'release') &&
+       startsWith(github.event.pull_request.head.ref, 'release/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Require main for manual runs
+        if: github.event_name == 'workflow_dispatch'
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.ref }}
+          fetch-depth: 0
+      - name: Prepare selected version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          MANUAL_VERSION: ${{ inputs.version }}
+          BUMP: ${{ inputs.bump }}
+          CANARY: ${{ inputs.canary }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(sed -nE 's/^[[:space:]]*Version = "([^"]+)"$/\1/p' internal/domain/common.go)"
+          test -n "$current"
+          stable_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          canary_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-canary\.[1-9][0-9]*$'
+
+          if [ "$EVENT_NAME" = push ]; then
+            tag="$REF_NAME"
+            test "$tag" = "v$current"
+            if [[ "$tag" =~ $canary_re ]]; then
+              prerelease=true
+            else
+              [[ "$tag" =~ $stable_re ]] || exit 1
+              prerelease=false
+            fi
+            {
+              echo "tag=$tag"
+              echo "prerelease=$prerelease"
+              echo 'publish=true'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = pull_request ]; then
+            tag="v$current"
+            [[ "$tag" =~ $stable_re ]] || exit 1
+            test "$PR_HEAD" = "release/$tag"
+            test "$PR_TITLE" = "chore(release): bump version to $current"
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
+              echo "tag $tag already exists" >&2
+              exit 1
+            fi
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$tag" -m "Release $tag"
+            git push origin "$tag"
+            {
+              echo "tag=$tag"
+              echo 'prerelease=false'
+              echo 'publish=true'
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          [[ "v$current" =~ $stable_re ]] || { echo 'Main must contain a stable version' >&2; exit 1; }
+          latest_tag="$(git tag --list 'v*' | sed -nE '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/p' | sort -V | tail -n 1)"
+          if [ -n "$MANUAL_VERSION" ]; then
+            [[ "$MANUAL_VERSION" =~ $stable_re ]] || { echo 'version must be vX.Y.Z' >&2; exit 1; }
+            base="${MANUAL_VERSION#v}"
+          else
+            base="$(printf '%s\n%s\n' "$current" "${latest_tag#v}" | sed '/^$/d' | sort -V | tail -n 1)"
+            IFS=. read -r major minor patch <<< "$base"
+            case "$BUMP" in
+              major) base="$((major + 1)).0.0" ;;
+              minor) base="$major.$((minor + 1)).0" ;;
+              patch) base="$major.$minor.$((patch + 1))" ;;
+              *) echo "unsupported version component: $BUMP" >&2; exit 1 ;;
+            esac
+          fi
+          for floor in "$current" "${latest_tag#v}"; do
+            if [ -n "$floor" ]; then
+              highest="$(printf '%s\n%s\n' "$base" "$floor" | sort -V | tail -n 1)"
+              [[ "$highest" == "$base" && "$base" != "$floor" ]] || {
+                echo "version $base must exceed $floor" >&2
+                exit 1
+              }
+            fi
+          done
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ "$CANARY" = true ]; then
+            latest_canary="$(git tag --list "v${base}-canary.*" | awk -v prefix="v${base}-canary." 'index($0,prefix)==1 && substr($0,length(prefix)+1) ~ /^[0-9]+$/ {print}' | sort -V | tail -n 1)"
+            serial=1
+            if [ -n "$latest_canary" ]; then
+              previous_serial="${latest_canary##*.}"
+              serial="$((previous_serial + 1))"
+            fi
+            version="${base}-canary.${serial}"
+            tag="v$version"
+            sed -i.bak -E "s/(Version = )\"[0-9]+\.[0-9]+\.[0-9]+\"/\1\"$version\"/" internal/domain/common.go
+            rm internal/domain/common.go.bak
+            grep -F "Version = \"$version\"" internal/domain/common.go
+            git add internal/domain/common.go
+            git commit -m "chore(release): prepare $version"
+            git tag -a "$tag" -m "Canary release $tag"
+            git push origin "$tag"
+            {
+              echo "tag=$tag"
+              echo 'prerelease=true'
+              echo 'publish=true'
+            } >> "$GITHUB_OUTPUT"
+          else
+            sed -i.bak -E "s/(Version = )\"[0-9]+\.[0-9]+\.[0-9]+\"/\1\"$base\"/" internal/domain/common.go
+            rm internal/domain/common.go.bak
+            grep -F "Version = \"$base\"" internal/domain/common.go
+            branch="release/v$base"
+            git switch -c "$branch"
+            git add internal/domain/common.go
+            git commit -m "chore(release): bump version to $base"
+            git push --set-upstream origin "$branch"
+            gh label create release --color 0E8A16 --description 'Version and release automation' --force
+            gh pr create --draft --base main --head "$branch" --title "chore(release): bump version to $base" --body "Merge to publish v$base." --label release
+            gh workflow run ci.yml --ref "$branch"
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    name: Validate tagged source
+    if: needs.prepare.outputs.publish == 'true'
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+      - name: Check tag matches CLI version
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          version="$(sed -nE 's/^[[:space:]]*Version = "([^"]+)"$/\1/p' internal/domain/common.go)"
+          test -n "$version"
+          test "$TAG" = "v$version"
+      - name: Check formatting
+        run: bash scripts/check-format.sh
+      - name: Lint
+        run: golangci-lint run ./...
+      - name: Test and coverage
+        run: bash scripts/check-coverage.sh
+      - name: Build command entrypoints
+        run: go build ./cmd/mcm ./cmd/mcmod
+
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    if: needs.prepare.outputs.publish == 'true'
+    needs: [prepare, checks]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+            arch: amd64
+            extension: ''
+            archive: tar.gz
+          - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            extension: ''
+            archive: tar.gz
+          - runner: windows-latest
+            platform: windows
+            arch: amd64
+            extension: .exe
+            archive: zip
+          - runner: windows-latest
+            platform: windows
+            arch: arm64
+            extension: .exe
+            archive: zip
+          - runner: macos-15
+            platform: darwin
+            arch: amd64
+            extension: ''
+            archive: tar.gz
+          - runner: macos-15
+            platform: darwin
+            arch: arm64
+            extension: ''
+            archive: tar.gz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Build CLI entrypoints
+        shell: bash
+        env:
+          GOOS: ${{ matrix.platform }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -o mcmod${{ matrix.extension }} ./cmd/mcmod
+          go build -o mcm${{ matrix.extension }} ./cmd/mcm
+      - name: Package Unix binaries
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: tar -czf "mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}.tar.gz" mcmod mcm
+      - name: Package Windows binaries
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: Compress-Archive -Path mcmod.exe,mcm.exe -DestinationPath "mcmod_cli_windows_${{ matrix.arch }}.zip"
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}
+          path: mcmod_cli_${{ matrix.platform }}_${{ matrix.arch }}.${{ matrix.archive }}
+          if-no-files-found: error
+
   publish:
-    if: ${{ !contains(github.ref_name, '-canary.') }}
-    uses: ./.github/workflows/build-release.yml
-    with:
-      tag: ${{ github.ref_name }}
-      prerelease: ${{ contains(github.ref_name, '-canary.') }}
+    name: Publish GitHub Release
+    if: needs.prepare.outputs.publish == 'true'
+    needs: [prepare, checks, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create checksums
+        run: |
+          set -euo pipefail
+          for archive in \
+            mcmod_cli_linux_amd64.tar.gz mcmod_cli_linux_arm64.tar.gz \
+            mcmod_cli_windows_amd64.zip mcmod_cli_windows_arm64.zip \
+            mcmod_cli_darwin_amd64.tar.gz mcmod_cli_darwin_arm64.tar.gz; do
+            test -f "dist/$archive"
+          done
+          (cd dist && sha256sum mcmod_cli_*_*.tar.gz mcmod_cli_*_*.zip > mcmod_cli_checksums.txt)
+      - name: Attest release assets with GitHub OIDC
+        id: attestation
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/mcmod_cli_*
+          create-storage-record: false
+      - name: Add attestation bundle to release assets
+        env:
+          BUNDLE_PATH: ${{ steps.attestation.outputs.bundle-path }}
+        run: cp "$BUNDLE_PATH" dist/mcmod_cli_attestation.json
+      - name: Create release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          previous_tag="$(git tag --merged "$TAG" --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$TAG" | head -n 1 || true)"
+          {
+            echo '## Changes'
+            if [ -n "$previous_tag" ]; then
+              git log --format='- %s — %an' "$previous_tag..$TAG"
+            else
+              git log --format='- %s — %an' "$TAG"
+            fi
+            echo
+            echo 'Artifacts are signed by GitHub Actions OIDC build provenance.'
+            echo
+            echo '## Assets'
+            find dist -maxdepth 1 -type f -printf '%f\n' | sort | sed 's/^/- `/' | sed 's/$/`/'
+          } > release-notes.md
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          prerelease_args=()
+          if [ "$PRERELEASE" = true ]; then
+            prerelease_args+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md "${prerelease_args[@]}"

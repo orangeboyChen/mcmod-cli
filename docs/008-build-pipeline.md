@@ -31,29 +31,39 @@ and incompatible dependencies do not cause missing-dependency errors.
 ## CLI Release Automation
 
 `mcmod version`, `mcm version`, and their version flags share the
-`domain.Version` value. Run **Prepare Stable Release** on `main` manually with
-`version: vX.Y.Z` or `bump: major|minor|patch`. The explicit version takes
-priority. A bump starts from the greater of `domain.Version` and the latest
-stable tag; major resets minor and patch, and minor resets patch. The selected
-version must exceed both baselines. The workflow changes `domain.Version` in
-a draft PR with the `release` label and dispatches CI for its branch.
+`domain.Version` value. The single **Release** workflow accepts an explicit
+`version: vX.Y.Z` or `bump: major|minor|patch`; the explicit version wins.
+Otherwise, a bump starts from the greater of `domain.Version` and the latest
+stable tag. Major resets minor and patch, and minor resets patch. The selected
+base version must exceed both baselines.
 
-Merging that PR creates its `vX.Y.Z` tag and invokes the release build. Lint,
-format, coverage, and build checks precede a six-entry matrix: native Linux
-amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. macOS amd64 and
-Windows arm64 are cross-compiled on their platform's runners without QEMU.
-Every archive contains
-`mcmod` and `mcm`; asset names omit the version and remain stable across
-releases. The publish job uses GitHub OIDC to create a keyless build provenance
-attestation for all archives and `mcmod_cli_checksums.txt`. The Release also
-attaches the bundle as `mcmod_cli_attestation.json`. No private-key Secret is
-needed. For example, after a release exists:
+With `canary: false` (default), a manual run on `main` changes
+`domain.Version` in a draft PR with the `release` label and dispatches CI for
+its branch. Merging that PR creates its `vX.Y.Z` tag and publishes the stable
+Release. With `canary: true`, the same manual workflow increments the highest
+`vX.Y.Z-canary.N` tag for the selected base version, tags an isolated canary
+commit, and publishes a prerelease directly. For example:
+
+```bash
+gh workflow run release.yml --repo orangeboyChen/mcmod-cli --ref main -f canary=false -f bump=minor
+gh workflow run release.yml --repo orangeboyChen/mcmod-cli --ref main -f canary=true -f version=v1.2.3
+```
+
+Lint, format, coverage, and build checks precede a six-entry matrix: native
+Linux amd64/arm64, macOS amd64/arm64, and Windows amd64/arm64. macOS amd64
+and Windows arm64 are cross-compiled on their platform's runners without
+QEMU. Every archive contains `mcmod` and `mcm`; asset names omit the version
+and remain stable across releases. The publish job uses GitHub OIDC to create
+a keyless build provenance attestation for all archives and
+`mcmod_cli_checksums.txt`. The Release attaches the bundle as
+`mcmod_cli_attestation.json`. No private-key Secret is needed. After a release
+exists, verify it with:
 
 ```bash
 gh release download v1.2.3 --repo orangeboyChen/mcmod-cli --pattern 'mcmod_cli_*'
 gh attestation verify mcmod_cli_linux_amd64.tar.gz \
   --repo orangeboyChen/mcmod-cli \
-  --signer-workflow orangeboyChen/mcmod-cli/.github/workflows/build-release.yml \
+  --signer-workflow orangeboyChen/mcmod-cli/.github/workflows/release.yml \
   --bundle mcmod_cli_attestation.json
 sha256sum -c mcmod_cli_checksums.txt
 ```
@@ -61,9 +71,6 @@ sha256sum -c mcmod_cli_checksums.txt
 The attestation authenticates the repository's workflow identity, not the
 maintainer's personal GPG identity. The fixed asset names allow the same
 verification commands for every release.
-
-The separate beta workflow still supports its optional `base_version` and
-publishes a `vX.Y.Z-canary.N` prerelease through the same build matrix.
 
 For a direct URL source, `mcmod build --build-type all --target client` downloads
 the locked URL into `.mcmod/cache/url/` when needed and packages the jar under
