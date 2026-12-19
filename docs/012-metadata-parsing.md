@@ -32,3 +32,37 @@ mcmod build 1.21.1 neoforge --build-type all
 
 The command still reports a missing required dependency when neither a
 top-level mod nor a bundled mod provides its ID.
+
+## Static compatibility checks
+
+Run `mcmod build --target client` or `mcmod build --target server`. The
+scanner follows JARs in `META-INF/jarjar/` and `META-INF/jars/` up to six
+levels deep. It limits scanned entries to 128 MiB each and reads at most
+512 MiB of inspected entry data per outer JAR. Exceeding a limit fails the
+build. It never loads JVM code.
+
+- NeoForge dependencies apply on their declared side. Required dependencies
+  must exist. Installed optional dependencies are checked against their
+  ranges. Matching `incompatible` declarations fail, and `discouraged`
+  declarations warn. Fabric reads `depends`, `breaks` and `conflicts`, with
+  the last producing warnings.
+- Numeric Maven intervals such as `[1,2)`, `(,2]` and `[1.2]` are supported.
+  Fabric supports numeric equality, inequalities, suffix wildcards, space
+  conjunctions and alternative arrays. Numeric comparisons ignore build
+  metadata after `+`. Unsupported expressions or ambiguous qualifiers
+  produce warnings. Multiple providers block a build only if all violate
+  the constraint. NeoForge 1.21.1 also accepts platform dependencies on
+  Minecraft 1.21 and NeoForge 21.0.166 following FML VersionSupportMatrix.
+- Top-level duplicate class paths remain errors. Nested definitions with
+  different SHA-256 digests are grouped by owner and warned about because
+  the loader may select one shared dependency. Identical nested classes and
+  nested module descriptors are skipped.
+- JVM class constants and field and method descriptors are checked against
+  classes in the selected JARs. Only missing classes in an observed package
+  are reported, with up to five examples per archive. Platform classes,
+  entirely absent packages, reflection and dynamic loading are outside this
+  check. Malformed class files produce a warning.
+- Mixin configuration resources with the same path containing `mixin` and
+  different content warn. So do competing `@Overwrite` methods with the same
+  target, name and descriptor. Plugins, remapping, injection order, redirects
+  and conditional integrations require runtime testing.

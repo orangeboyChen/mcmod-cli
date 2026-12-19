@@ -34,3 +34,6 @@ mcmod build
 写入 `releases/`。
 
 更多用法见 [packspec 格式](./docs/001-spec.md)和[命令说明](./docs/002-cli-overview.md)。
+
+`mcmod build` 会检查依赖版本和 Mod 声明的互斥关系。启动游戏前，请查看内嵌 JAR
+重复类、缺失类引用和 Mixin 冲突的警告。

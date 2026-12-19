@@ -35,3 +35,7 @@ For CurseForge mods, set an API key first with `mcmod set cf-key <key>`.
 
 See the [packspec format](./docs/001-spec.md) and [CLI commands](./docs/002-cli-overview.md)
 for details.
+
+`mcmod build` checks dependency versions and declared incompatibilities.
+Review warnings about nested classes, missing class references and Mixins
+before starting Minecraft.

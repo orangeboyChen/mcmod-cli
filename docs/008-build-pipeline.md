@@ -19,7 +19,7 @@ because jars are stored directly under `mods/` in the zip. Run
 `mod.jar`, the command reports the two mod keys and writes no client zip.
 
 Before writing any artifact, the build scans every selected mod JAR. It rejects
-duplicate `.class` paths, unreadable JARs, and missing required Fabric/NeoForge
+duplicate top-level `.class` paths, unreadable JARs, and missing required Fabric/NeoForge
 dependencies. Errors are aggregated into one stable report listing all
 conflicting classes, owning mods/JARs, and every missing dependency. CurseForge
 builds reject client mods that lack a CurseForge modId/fileId, then resolve
@@ -27,6 +27,12 @@ and validate all client JARs before writing. The manifest-only output
 cannot bypass these checks. A failed validation leaves no new artifact.
 NeoForge Jar-in-Jar mods provide dependency IDs during this check. Optional
 and incompatible dependencies do not cause missing-dependency errors.
+
+Builds check selected provider versions, Minecraft, and the loader for
+each target. A confirmed dependency range violation or declared hard
+incompatibility prevents packaging. Potential collisions between bundled
+libraries, missing symbolic references and Mixin conflicts produce warnings.
+See [Metadata parsing](012-metadata-parsing.md) for the supported subset.
 
 ## CLI Release Automation
 
