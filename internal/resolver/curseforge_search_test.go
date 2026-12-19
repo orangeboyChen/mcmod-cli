@@ -14,6 +14,7 @@ import (
 	"github.com/onsi/gomega"
 
 	"github.com/orangeboyChen/mcmod-cli/internal/domain"
+	"github.com/orangeboyChen/mcmod-cli/internal/testutil"
 )
 
 var (
@@ -150,6 +151,42 @@ var (
 	})
 
 	_ = ginkgo.Describe("findCurseForgeFile branches", func() {
+		ginkgo.DescribeTable("filters by version and follows additional file pages",
+			func(laterReleaseType, expectedID int, expectedName string) {
+				server := testutil.FakeHandlerServer(ginkgo.GinkgoT(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					defer ginkgo.GinkgoRecover()
+					query := r.URL.Query()
+					gomega.Expect(query.Get("gameVersion")).To(gomega.Equal("26.2"))
+					gomega.Expect(query.Get("modLoaderType")).To(gomega.Equal("6"))
+					gomega.Expect(query.Get("pageSize")).To(gomega.Equal("50"))
+					var result curseForgeFilesResponse
+					result.Pagination.TotalCount = 3
+					switch query.Get("index") {
+					case "0":
+						result.Data = []curseForgeFile{
+							{ID: 1, FileName: "wrong-game.jar", ReleaseType: curseForgeFullRelease, GameVersions: []string{"26.3"}},
+							{ID: 2, FileName: "newer-beta.jar", ReleaseType: 2, GameVersions: []string{"26.2"}},
+						}
+					case "2":
+						result.Data = []curseForgeFile{
+							{ID: 3, FileName: "older-match.jar", ReleaseType: laterReleaseType, GameVersions: []string{"26.2"}},
+						}
+					default:
+						ginkgo.Fail("unexpected CurseForge page offset: " + query.Get("index"))
+					}
+					gomega.Expect(json.NewEncoder(w).Encode(result)).To(gomega.Succeed())
+				}))
+				withRedirectedHTTP(server.URL)
+
+				id, name, err := findCurseForgeFile(238222, "26.2", "neoforge")
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(id).To(gomega.Equal(expectedID))
+				gomega.Expect(name).To(gomega.Equal(expectedName))
+			},
+			ginkgo.Entry("prefers a later full release over the first page prerelease", curseForgeFullRelease, 3, "older-match.jar"),
+			ginkgo.Entry("keeps the newest prerelease when all pages lack a full release", 2, 2, "newer-beta.jar"),
+		)
+
 		ginkgo.It("errors when no file matches the requested mcVersion", func() {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
