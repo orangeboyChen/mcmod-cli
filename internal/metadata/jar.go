@@ -39,6 +39,9 @@ func readZipEntry(f *zip.File) (data []byte, retErr error) {
 	if f.UncompressedSize64 == emptyEntrySize {
 		return nil, nil
 	}
+	if f.UncompressedSize64 > maxEntrySize {
+		return nil, fmt.Errorf("%w: %s", errScanLimit, f.Name)
+	}
 	data = make([]byte, f.UncompressedSize64)
 	if _, err := io.ReadFull(rc, data); err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)

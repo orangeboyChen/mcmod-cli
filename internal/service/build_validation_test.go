@@ -863,3 +863,7 @@ description="Test"
 	gomega.Expect(f.Close()).To(gomega.Succeed())
 	return jarPath
 }
+
+func validateModFiles(bc *buildContext, files map[string]string) error {
+	return validateTarget(bc, files, "", nil)
+}

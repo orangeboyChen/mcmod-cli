@@ -50,7 +50,7 @@ func (bc *buildContext) buildZipWith(target, path string, modFiles map[string]st
 	if err := validateUniqueModJarFilenames(modFiles); err != nil {
 		return err
 	}
-	if err := validateModFiles(bc, modFiles); err != nil {
+	if err := validateTarget(bc, modFiles, target, os.Stderr); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {

@@ -173,7 +173,7 @@ func (bc *buildContext) prepareCurseForgeMods() (curseforgeManifest, []manifestM
 		}
 		modFiles[key] = jarPath
 	}
-	if err := validateModFiles(bc, modFiles); err != nil {
+	if err := validateTarget(bc, modFiles, domain.ScopeClient, os.Stderr); err != nil {
 		return curseforgeManifest{}, nil, err
 	}
 	return manifest, manifestMods, nil

@@ -15,13 +15,17 @@ import (
 type (
 	// DepInfo represents a mod dependency.
 	DepInfo struct {
-		ModID    string
-		Ref      string
-		Required bool
+		ModID        string
+		Ref          string
+		Required     bool
+		Side         string
+		Incompatible bool
+		Advisory     bool
 	}
 
 	// ModInfo is generic jar metadata.
 	ModInfo struct {
+		Fabric       bool
 		ModID        string
 		Version      string
 		Dependencies []DepInfo
@@ -50,7 +54,7 @@ func readNeoForgeMetadataFiles(files []*zip.File) (*ModInfo, error) {
 	// present is parsed: a jar carrying both (common in Forge -> NeoForge
 	// migrations) used to have each of its dependency tables counted twice,
 	// which duplicated every entry in the build validation report.
-	targetFiles := []string{"META-INF/neoforge.mods.toml", "META-INF/mods.toml"}
+	targetFiles := []string{neoForgeTOML, legacyTOML}
 	for _, target := range targetFiles {
 		if !hasZipEntry(files, target) {
 			continue
@@ -165,7 +169,11 @@ func parseNeoForgeDependencies(data []byte) []DepInfo {
 		case "mandatory":
 			result[current].Required = value == "true"
 		case "type":
-			result[current].Required = value == "required"
+			result[current].Required = strings.EqualFold(value, "required")
+			result[current].Incompatible = strings.EqualFold(value, "incompatible")
+			result[current].Advisory = strings.EqualFold(value, "discouraged")
+		case "side":
+			result[current].Side = strings.ToLower(value)
 		case "versionRange":
 			result[current].Ref = value
 		}

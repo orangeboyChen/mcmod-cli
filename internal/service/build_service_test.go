@@ -5,6 +5,7 @@
 package service
 
 import (
+	"archive/zip"
 	"os"
 	"path/filepath"
 
@@ -639,6 +640,25 @@ var (
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("duplicate mod jar filename"))
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("server-a"))
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("server-b"))
+		})
+
+		ginkgo.It("leaves neither ZIP when a server class exceeds the entry limit", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			ginkgo.GinkgoT().Chdir(dir)
+			writeValidTestJar("client.jar")
+			makeJarWithRawHeader("server.jar", []*zip.FileHeader{
+				{Name: "Large.class", UncompressedSize64: 129 << 20},
+			})
+			spec := &domain.PackSpec{PackName: "pack", PackVersion: "1.0.0", Mods: make(map[string]domain.ModSpec)}
+			lock := &domain.PackLock{Loader: serviceNeoForge, LoaderVersion: testNeoForgeVer, Mods: make(map[string]domain.LockedMod)}
+			for _, scope := range []string{domain.ScopeClient, domain.ScopeServer} {
+				name := scope + ".jar"
+				spec.Mods[scope] = domain.ModSpec{Scope: scope, Source: domain.ModSource{Type: domain.SourceLocal, Path: name}}
+				lock.Mods[scope] = domain.LockedMod{Scope: scope, Source: domain.LockedSource{Type: domain.SourceLocal, Path: name, FileName: name}}
+			}
+			err := BuildArtifact(spec, lock, testMCVersion, domain.TargetBoth)
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("archive scan limit exceeded")))
+			gomega.Expect("releases").NotTo(gomega.BeADirectory())
 		})
 
 		ginkgo.It("rejects an unreadable server jar before the client artifact", func() {

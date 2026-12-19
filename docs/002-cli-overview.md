@@ -69,3 +69,19 @@ spaces. Cyclic components are emitted once, with recursion guarded.
 Create curseforge:328085 0.6.0
   Flywheel curseforge:486392 0.6.10
 ```
+
+## Build diagnostics
+
+Run `mcmod build 1.21.1 neoforge --target server` to check server dependencies.
+A confirmed conflict exits with code 1 before packaging. For example, a
+provider below the required lower bound produces the following section.
+
+```text
+incompatible dependencies:
+  - consumer requires api [2,3) (installed 1.0.0)
+```
+
+Advisories on stderr start with `warning [server]:` or `warning [client]:`.
+These leave the exit status unchanged. They include differences in nested
+classes, possible missing classes, competing Mixin overwrites, conflicting
+Mixin configs, discouraged combinations and undecidable versions.

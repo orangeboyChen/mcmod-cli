@@ -166,7 +166,7 @@ func ValidateBothBuildTargets(spec *domain.PackSpec, lock *domain.PackLock, mcVe
 		if err := validateUniqueModJarFilenames(modFiles); err != nil {
 			return fmt.Errorf("validate %s target: %w", target, err)
 		}
-		if err := validateModFiles(bc, modFiles); err != nil {
+		if err := validateTarget(bc, modFiles, target, nil); err != nil {
 			return fmt.Errorf("validate %s target: %w", target, err)
 		}
 	}

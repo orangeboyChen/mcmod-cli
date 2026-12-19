@@ -31,6 +31,13 @@ func ParseFabricDepends(raw json.RawMessage) []DepInfo {
 	for key, val := range deps {
 		required := true
 		s := fmt.Sprintf("%v", val)
+		if items, ok := val.([]any); ok {
+			var choices []string
+			for _, item := range items {
+				choices = append(choices, fmt.Sprint(item))
+			}
+			s = strings.Join(choices, " || ")
+		}
 		if strings.Contains(s, "suggests") || strings.Contains(s, "recommends") {
 			required = false
 		}
@@ -56,7 +63,7 @@ func ReadFabricMetadata(jarPath string) (result *ModInfo, retErr error) {
 	}()
 
 	for _, file := range r.File {
-		if file.Name != "fabric.mod.json" {
+		if file.Name != fabricJSON {
 			continue
 		}
 		data, err := readZipEntry(file)
@@ -76,7 +83,7 @@ func decodeFabricMod(data []byte) (*ModInfo, error) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, fmt.Errorf("decode fabric metadata: %w", err)
 	}
-	var info ModInfo
+	info := ModInfo{Fabric: true}
 	if id, ok := fields["id"]; ok {
 		if err := json.Unmarshal(id, &info.ModID); err != nil {
 			return nil, fmt.Errorf("decode fabric mod id: %w", err)
@@ -89,6 +96,14 @@ func decodeFabricMod(data []byte) (*ModInfo, error) {
 	}
 	if dependencies, ok := fields["depends"]; ok {
 		info.Dependencies = ParseFabricDepends(dependencies)
+	}
+	for _, kind := range []string{"breaks", "conflicts"} {
+		for _, dep := range ParseFabricDepends(fields[kind]) {
+			dep.Required = false
+			dep.Incompatible = kind == "breaks"
+			dep.Advisory = !dep.Incompatible
+			info.Dependencies = append(info.Dependencies, dep)
+		}
 	}
 	return &info, nil
 }
