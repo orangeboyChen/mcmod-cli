@@ -66,10 +66,6 @@ func (s *archiveScan) walk(files []*zip.File, path string, depth int) error {
 		if !inspectEntry(entry.Name) {
 			continue
 		}
-		if !s.analyze && strings.HasSuffix(entry.Name, ".class") {
-			jar.Classes = append(jar.Classes, entry.Name)
-			continue
-		}
 		if entry.UncompressedSize64 > s.remaining {
 			return errScanLimit
 		}
@@ -77,6 +73,12 @@ func (s *archiveScan) walk(files []*zip.File, path string, depth int) error {
 		data, err := readZipEntry(entry)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", entry.Name, err)
+		}
+		// Preflight skips only advisory bytecode analysis. Both passes must
+		// enforce the same limits and surface the same archive read errors.
+		if !s.analyze && strings.HasSuffix(entry.Name, ".class") {
+			jar.Classes = append(jar.Classes, entry.Name)
+			continue
 		}
 		if bundled(entry.Name) {
 			nested, openErr := zip.NewReader(bytes.NewReader(data), int64(len(data)))

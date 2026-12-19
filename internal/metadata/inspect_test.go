@@ -50,6 +50,16 @@ var _ = ginkgo.Describe("InspectJar", func() {
 		gomega.Expect(inner.Info.Dependencies[1].Incompatible).To(gomega.BeTrue())
 		gomega.Expect(inner.Info.Dependencies[2].Advisory).To(gomega.BeTrue())
 	})
+	ginkgo.It("charges nested classes to the same budget during preflight and analysis", func() {
+		child := inspectionFixture(map[string][]byte{"nested.class": classFixture()})
+		body := inspectionFixture(map[string][]byte{"META-INF/jars/child.jar": child})
+		r, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, analyze := range []bool{false, true} {
+			scan := archiveScan{remaining: uint64(len(child)), analyze: analyze}
+			gomega.Expect(scan.walk(r.File, "", 0)).To(gomega.MatchError(errScanLimit))
+		}
+	})
 	ginkgo.It("rejects malformed nested archives and bounds recursive expansion", func() {
 		body := inspectionFixture(map[string][]byte{"META-INF/jars/broken.jar": []byte("bad")})
 		r, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))

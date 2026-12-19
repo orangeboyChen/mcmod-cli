@@ -32,6 +32,25 @@ var _ = ginkgo.Describe("VersionMatch", func() {
 			gomega.Expect(ok).To(gomega.BeFalse(), r)
 		}
 	})
+	ginkgo.It("retains qualifiers on components compared against implicit zeroes", func() {
+		for _, tc := range []struct{ version, constraint string }{
+			{"2.0.0-beta", "[2]"},
+			{"2.0.0-beta", "[2,)"},
+			{"2", "[2.0.0-beta]"},
+			{"2.0a", "(,2]"},
+		} {
+			_, certain := VersionMatch(tc.version, tc.constraint, false)
+			gomega.Expect(certain).To(gomega.BeFalse(), "%s against %s", tc.version, tc.constraint)
+		}
+	})
+	ginkgo.It("ignores Fabric build metadata when matching wildcard prefixes", func() {
+		for _, ref := range []string{"1.2.x", "1.2.*"} {
+			match, certain := VersionMatch("1.2+build.7", ref, true)
+			gomega.Expect(match && certain).To(gomega.BeTrue(), ref)
+			match, certain = VersionMatch("1.20+build.7", ref, true)
+			gomega.Expect(!match && certain).To(gomega.BeTrue(), ref)
+		}
+	})
 	ginkgo.It("combines Fabric alternatives and numeric comparisons", func() {
 		for _, r := range []string{"1.2.x", "1.*", "* || 2", ">1 <=1.2.3", ">=1.2.3 <2", "2 || =1.2.3"} {
 			match, ok := VersionMatch("1.2.3", r, true)

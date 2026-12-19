@@ -75,6 +75,7 @@ func fabricMatch(v, condition string) (matched, conclusive bool) {
 }
 
 func prefixMatch(v, prefix string) (matched, conclusive bool) {
+	v = withoutBuildMetadata(v)
 	_, ok := compareVersion(v, prefix)
 	return v == prefix || strings.HasPrefix(v, prefix+"."), ok
 }
@@ -105,39 +106,47 @@ func intervalMatch(v, low, high, ref string) (matched, certain bool) {
 	return lower && upper, true
 }
 
+func withoutBuildMetadata(version string) string {
+	base, _, _ := strings.Cut(strings.TrimSpace(version), "+")
+	return base
+}
+
 // Compare numeric components only. Qualifiers at a tied boundary are ambiguous.
 func compareVersion(v, bound string) (int, bool) {
-	v, bound = strings.TrimSpace(v), strings.TrimSpace(bound)
+	v, bound = withoutBuildMetadata(v), withoutBuildMetadata(bound)
 	if v == "" || bound == "" {
 		return 0, false
 	}
 	if v == bound {
 		return 0, true
 	}
-	v, _, _ = strings.Cut(v, "+")
-	bound, _, _ = strings.Cut(bound, "+")
 	left, right := strings.Split(v, "."), strings.Split(bound, ".")
 	for i := range max(len(left), len(right)) {
-		a, ok := component(left, i)
-		b, valid := component(right, i)
+		l, r := componentOrZero(left, i), componentOrZero(right, i)
+		a, ok := component(l)
+		b, valid := component(r)
 		if !ok || !valid {
 			return 0, false
 		}
 		if a != b {
 			return cmp.Compare(a, b), true
 		}
-		if i < len(left) && i < len(right) && left[i] != right[i] {
+		if l != r {
 			return 0, false
 		}
 	}
 	return 0, true
 }
 
-func component(parts []string, i int) (uint64, bool) {
+func componentOrZero(parts []string, i int) string {
 	if i >= len(parts) {
-		return 0, true
+		return "0"
 	}
-	prefix := strings.TrimRightFunc(parts[i], func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' })
+	return parts[i]
+}
+
+func component(part string) (uint64, bool) {
+	prefix := strings.TrimRightFunc(part, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' })
 	prefix, _, _ = strings.Cut(prefix, "-")
 	n, err := strconv.ParseUint(prefix, 10, 64)
 	return n, err == nil
