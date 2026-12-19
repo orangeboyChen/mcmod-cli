@@ -63,27 +63,54 @@ func curseForgeSearchBySlug(cfKey, normQ, loader string) ([]cfCandidate, error) 
 	return cands, nil
 }
 
-// findCurseForgeFile lists files for a mod and picks the most recent release
-// matching mcVersion and loader. The candidate set is sorted by fileDate
-// descending and the first non-prerelease hit is returned. When every match
-// is a prerelease, the newest one is returned so the caller can decide.
+const curseForgeFullRelease = 1
+
+// findCurseForgeFile prefers the newest full release for the requested
+// Minecraft version and loader, falling back to the newest prerelease.
 func findCurseForgeFile(modID int, mcVersion, loader string) (fileID int, fileName string, resolveErr error) {
-	cfKey := config.GetCFKey()
 	req, reqErr := http.NewRequest("GET", fmt.Sprintf("%s/mods/%d/files", CFBaseURL, modID), http.NoBody)
 	if reqErr != nil {
 		return 0, "", fmt.Errorf("create HTTP request: %w", reqErr)
 	}
 	q := req.URL.Query()
+	q.Set("gameVersion", mcVersion)
 	q.Set("pageSize", "50")
 	if loaderType := LoaderToCF(loader); loaderType != 0 {
 		q.Set("modLoaderType", strconv.Itoa(loaderType))
 	}
-	req.URL.RawQuery = q.Encode()
-	req.Header.Set("X-Api-Key", cfKey)
+	req.Header.Set("X-Api-Key", config.GetCFKey())
 
+	var prerelease *curseForgeFile
+	for offset := 0; ; {
+		q.Set("index", strconv.Itoa(offset))
+		req.URL.RawQuery = q.Encode()
+		page, err := fetchCurseForgeFilesPage(req)
+		if err != nil {
+			return 0, "", err
+		}
+		if best := chooseCurseForgeFile(page.Data, mcVersion); best != nil {
+			if best.ReleaseType == curseForgeFullRelease {
+				return best.ID, best.FileName, nil
+			}
+			if prerelease == nil {
+				prerelease = best
+			}
+		}
+		offset += len(page.Data)
+		if len(page.Data) == 0 || offset >= page.Pagination.TotalCount {
+			break
+		}
+	}
+	if prerelease != nil {
+		return prerelease.ID, prerelease.FileName, nil
+	}
+	return 0, "", fmt.Errorf("%w%d matching %s/%s", errCurseforgeNoFileForMod, modID, mcVersion, loader)
+}
+
+func fetchCurseForgeFilesPage(req *http.Request) (curseForgeFilesResponse, error) {
 	resp, _, err := netutil.DoWithRetry(http.DefaultClient, req, netutil.DefaultRetry)
 	if err != nil {
-		return 0, "", fmt.Errorf("curseforge files list failed: %w", err)
+		return curseForgeFilesResponse{}, fmt.Errorf("curseforge files list failed: %w", err)
 	}
 	defer func() {
 		if closeErr := resp.Body.Close(); closeErr != nil {
@@ -91,19 +118,14 @@ func findCurseForgeFile(modID int, mcVersion, loader string) (fileID int, fileNa
 		}
 	}()
 	if resp.StatusCode != 200 {
-		return 0, "", fmt.Errorf("%w%d", errCurseforgeFilesListReturned, resp.StatusCode)
+		return curseForgeFilesResponse{}, fmt.Errorf("%w%d", errCurseforgeFilesListReturned, resp.StatusCode)
 	}
 
 	var r curseForgeFilesResponse
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
-		return 0, "", fmt.Errorf("decode failed: %w", err)
+		return curseForgeFilesResponse{}, fmt.Errorf("decode failed: %w", err)
 	}
-
-	bestFile := chooseCurseForgeFile(r.Data, mcVersion)
-	if bestFile == nil {
-		return 0, "", fmt.Errorf("%w%d matching %s/%s", errCurseforgeNoFileForMod, modID, mcVersion, loader)
-	}
-	return bestFile.ID, bestFile.FileName, nil
+	return r, nil
 }
 
 type (
@@ -115,7 +137,10 @@ type (
 		GameVersions []string `json:"gameVersions"`
 	}
 	curseForgeFilesResponse struct {
-		Data []curseForgeFile `json:"data"`
+		Data       []curseForgeFile `json:"data"`
+		Pagination struct {
+			TotalCount int `json:"totalCount"`
+		} `json:"pagination"`
 	}
 )
 
@@ -127,7 +152,7 @@ func chooseCurseForgeFile(files []curseForgeFile, mcVersion string) *curseForgeF
 		if !containsGameVersion(file.GameVersions, mcVersion) {
 			continue
 		}
-		if best == nil || (best.ReleaseType != 1 && file.ReleaseType == 1) {
+		if best == nil || (best.ReleaseType != curseForgeFullRelease && file.ReleaseType == curseForgeFullRelease) {
 			best = file
 		}
 	}

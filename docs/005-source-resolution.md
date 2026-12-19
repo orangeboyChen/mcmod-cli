@@ -12,6 +12,11 @@ candidates produce a multiple-match error. For example, run
 `mcmod lock 1.21.1 neoforge` after adding a CurseForge query to
 `packspec.json`; a later exact match wins over an earlier substring match.
 
+File lookup filters by Minecraft version and loader in the CurseForge API and
+checks the returned Minecraft version tags. It follows additional pages until
+it finds a matching full release or exhausts the results. If only prereleases
+match, it selects the newest one.
+
 Git sources point to a GitHub repository containing `packspec.json` at its
 root on `main` or `master`. `mcmod lock` reads, filters, and recursively
 expands that file. The repository itself is never treated as a jar.
